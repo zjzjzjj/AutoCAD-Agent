@@ -238,4 +238,12 @@ if __name__=="__main__":
     import uvicorn
     import win32crypt
     (DATA/"session.bin").write_bytes(win32crypt.CryptProtectData(TOKEN.encode(),None,None,None,None,1))
-    uvicorn.run(app,host="127.0.0.1",port=18763,access_log=False)
+    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",port=18763,access_log=False))
+    def watch():
+        import time
+        flag=Path(os.environ["CAD_AGENT_STOP"])
+        while not flag.exists(): time.sleep(.4)
+        flag.unlink(missing_ok=True)
+        server.should_exit=True
+    if "CAD_AGENT_STOP" in os.environ: threading.Thread(target=watch,daemon=True).start()
+    server.run()

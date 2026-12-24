@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><UseWindowsForms>true</UseWindowsForms>
+<AcadDir Condition="'$(AcadDir)'==''">C:\Program Files\Autodesk\AutoCAD 2026</AcadDir>
+</PropertyGroup>
+<ItemGroup>
+<Reference Include="AcMgd"><HintPath>$(AcadDir)\AcMgd.dll</HintPath><Private>false</Private></Reference>
+<Reference Include="AcCoreMgd"><HintPath>$(AcadDir)\AcCoreMgd.dll</HintPath><Private>false</Private></Reference>
+<Reference Include="AcDbMgd"><HintPath>$(AcadDir)\AcDbMgd.dll</HintPath><Private>false</Private></Reference>
+</ItemGroup></Project>
