@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+*.user
+*.db
+bin/
+obj/
+dist/
+.env
+upstream/*/
+!upstream/README.md
