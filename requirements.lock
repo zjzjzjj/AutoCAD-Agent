@@ -22,7 +22,7 @@ docstring_parser==0.18.0
 email-validator==2.4.0
 et_xmlfile==2.0.0
 exceptiongroup==1.3.2
-ezdxf==1.4.5
+ezdxf==1.4.4
 fastapi==0.168.4
 fastmcp==3.4.17
 fastmcp-slim==3.4.17
@@ -70,8 +70,8 @@ PyJWT==2.15.1
 pyparsing==3.3.4
 pypdfium2==5.16.0
 pyperclip==1.11.0
-pytest==9.2.0
-pytest-asyncio==1.5.0
+pytest==9.1.1
+pytest-asyncio==1.4.0
 pytest-cov==7.1.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
