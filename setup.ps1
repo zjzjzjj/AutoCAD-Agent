@@ -35,7 +35,6 @@ foreach ($name in 'env','puran') {
     if($name -eq 'puran'){ Invoke-CheckedTool $python @('-m','pip','install','--disable-pip-version-check','--no-deps','.\upstream\puran-autocad-mcp') }
     Invoke-CheckedTool $python @('-m','pip','check')
 }
-Invoke-CheckedTool dotnet @('build','apps/desktop','-c','Release')
 if (!$NoPlugin -and (Test-Path 'C:\Program Files\Autodesk\AutoCAD 2026\AcMgd.dll')){
     Invoke-CheckedTool dotnet @('build','apps/autocad-plugin','-c','Release')
 }

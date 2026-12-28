@@ -117,6 +117,30 @@ def validate(d):
             for q in (u, t)
         ]
         x0, y0, x1, y1 = bounds([s for s in d.items if s.uid.startswith("outline:")])
+        # Check expanded instances, including repeats driven by expressions.
+        arrays = {s.uid.split(":")[0] for s in d.items if ":1:" in s.uid}
+        for shape in d.items:
+            key = shape.uid.split(":")[0]
+            if key not in arrays or shape.layer in {
+                "中心线",
+                "辅助",
+                "断面索引",
+                "支承",
+            }:
+                continue
+            if shape.view not in {"立面", "平面", "横断面"}:
+                continue
+            left, right = rows["cross"].v[::2] if shape.view == "横断面" else (x0, x1)
+            xmin, ymin, xmax, ymax = bounds([shape])
+            if (
+                xmin < left - 0.001
+                or xmax > right + 0.001
+                or (shape.view == "平面" and (ymin < y0 - 0.001 or ymax > y1 + 0.001))
+            ):
+                raise ValueError(
+                    f"{shape.view} {key} 阵列超出桥面范围。repeat=N 时 i 从 0 到 N-1，"
+                    "沿桥长等距分布可用 a+i*(length-2*a)/(N-1)，请同步检查其他视图。"
+                )
         if (
             not 0 < p["inset"] < p["length"] / 2
             or not 0 < p["rise"] < (X - x) / 2 - p["inset"]

@@ -131,7 +131,7 @@ def measure(d):
             grouped.setdefault(s.uid.split(":")[0], []).append(s)
     for key, checks in d.program.get("measures", {}).items():
         if key not in d.params or not checks:
-            raise ValueError("实测引用参数无效")
+            raise ValueError(f"measures 中的 {key} 须对应 params 中已定义的参数，且必须绑定测量对象")
         for name, mode in checks.items():
             shapes = grouped.get(name, [])
             if not shapes or any(s.kind == "text" for s in shapes):

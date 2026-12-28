@@ -17,7 +17,7 @@ from cad.output import checks
 
 
 class Session(Model):
-    client: Literal["desktop", "autocad"]
+    client: Literal["desktop", "autocad", "web"]
     document: str = Field(min_length=1, max_length=300)
     space: Literal["model"] = "model"
     unit: Literal["mm", "reference"] = "mm"
@@ -77,11 +77,17 @@ def install(app, Submission, db, sql, lock, present, propose, token):
     def state_of(op):
         return sql("SELECT state FROM tasks2 WHERE id=?", op)[0][0]
 
-    def checkpoint(op):
+    def checkpoint(op, message=None):
         while (state := state_of(op)) == "paused":
             time.sleep(0.2)
         if state == "cancelled":
             raise ValueError("已取消")
+        if message:
+            with lock, closing(sqlite3.connect(db)) as c, c:
+                if state_of(op) == "planning":
+                    change(c, op, "planning", message)
+                    return
+            checkpoint(op)
 
     def compute(t):
         op = t.operation
@@ -98,7 +104,7 @@ def install(app, Submission, db, sql, lock, present, propose, token):
                     )
             checkpoint(op)
             old = Design.model_validate(present(t.project, t.revision)["design"])
-            design = propose(t, old, lambda: checkpoint(op))
+            design = propose(t, old, lambda message=None: checkpoint(op, message))
             if not design.items and t.mode not in ("restore", "edit"):
                 raise ValueError("没有生成有效图元")
             checks(design)

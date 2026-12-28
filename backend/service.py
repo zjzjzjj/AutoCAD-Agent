@@ -60,9 +60,34 @@ sql("CREATE TABLE IF NOT EXISTS receipts(op TEXT PRIMARY KEY,result TEXT)")
 
 @app.middleware("http")
 async def auth(req: Request, call_next):
+    local = "http://127.0.0.1:18763"
+    if req.headers.get("origin") and req.headers["origin"] != local:
+        return JSONResponse({"detail": "来源无效"}, 401)
+    if (
+        req.method == "GET"
+        and req.headers.get("host") == "127.0.0.1:18763"
+        and req.url.path in ("/", "/studio.js", "/board.js", "/studio.css", "/session")
+    ):
+        headers = {
+            "Cache-Control": "no-store",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        }
+        if req.url.path == "/session":
+            if req.headers.get("x-cad-client") != "web":
+                return Response(status_code=403)
+            return JSONResponse({"token": TOKEN}, headers=headers)
+        name = "index.html" if req.url.path == "/" else req.url.path[1:]
+        return FileResponse(
+            Path(__file__).resolve().parents[1] / "apps" / "web" / name, headers=headers
+        )
+    if req.headers.get("origin"):
+        if req.headers.get("host") != "127.0.0.1:18763":
+            return Response(status_code=401)
     if not secrets.compare_digest(
         req.headers.get("authorization", ""), "Bearer " + TOKEN
-    ) or req.headers.get("origin"):
+    ):
         return JSONResponse({"detail": "本地凭证无效"}, 401)
     return await call_next(req)
 
@@ -78,6 +103,10 @@ class Project(Model):
 
 
 class Task(Model):
+    mimo: (
+        Literal["mimo-v2.6-flash", "mimo-v2.6-pro", "deepseek/deepseek-v4.1-flash-1214"]
+        | None
+    ) = None
     project: str
     revision: int
     operation: str = Field(default_factory=uid, min_length=1, max_length=100)
@@ -181,6 +210,8 @@ def capabilities():
     return dict(
         version="0.2",
         provider=provider,
+        tokenplus_ready=(DATA / "tokenplus.bin").exists(),
+        mimo_ready=bool(os.getenv("OPENAI_API_KEY", "").strip()),
         planning=[
             "line",
             "rect",
@@ -319,6 +350,7 @@ def propose(t, old, checkpoint=None):
             image(t) if t.mode == "vision" else None,
             t.budget,
             checkpoint,
+            t.mimo,
         )
     d = interpret(t.text, old)
     if old.reference and old.kind == d.kind and old.kind not in ("rooms", "program"):
@@ -480,6 +512,17 @@ def job(operation: str):
         if r
         else jobs.get(operation, {"status": "unknown"})
     )
+
+
+@api.get("/download/{operation}")
+def download(operation: uuid.UUID):
+    result = job(operation.hex).get("result", {})
+    if not result.get("path"):
+        raise HTTPException(404, "未找到导出文件")
+    path = Path(result["path"]).resolve()
+    if not path.is_relative_to((DATA / "exports").resolve()) or not path.is_file():
+        raise HTTPException(404, "文件已失效")
+    return FileResponse(path, filename=path.name)
 
 
 @api.websocket("/events")

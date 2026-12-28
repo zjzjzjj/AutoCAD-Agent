@@ -136,7 +136,8 @@ public class Studio : Window
         Put(left, views,alpha, Heading("历史版本"), history);
         Attach(new ScrollViewer { Content = left, Width = 206, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Dock.Left);
         var right = new StackPanel { Margin = new Thickness(15, 0, 15, 18) };
-        engine.ItemsSource = new[] { "本地绘图 · 无需密钥", "开放式设计 · 云端", "图片理解 · 云端" }; engine.SelectedIndex = 0;
+        engine.ItemsSource = new[] { "本地绘图 · 无需密钥", "开放式设计 · 云端", "图片理解 · 云端", "MiMo V2.6 Flash", "MiMo V2.6 Pro", "DeepSeek V4.1 Flash 1214 · TokenPlus" };
+        engine.SelectedIndex = 0;
         budget.ItemsSource=new[]{"快速 · 最多 2 次请求","标准 · 最多 5 次请求","深度 · 最多 10 次请求"}; budget.SelectedIndex=1;
         cloud.Visibility=budget.Visibility=Visibility.Collapsed;
         engine.SelectionChanged+=(_,_)=>cloud.Visibility=budget.Visibility=engine.SelectedIndex>0? Visibility.Visible : Visibility.Collapsed;
@@ -184,6 +185,7 @@ public class Studio : Window
                 await Refresh();
             }
             else await Open();
+            if ((await api.Call("capabilities"))["tokenplus_ready"]?.GetValue<bool>()==true) engine.SelectedIndex=5;
             prompt.Text = kind=="program" && fields.ContainsKey("rise") ? "把拱顶提高 1 m，桥面宽度保持不变" : "";
             if (Environment.GetEnvironmentVariable("CAD_AGENT_SMOKE") == "1")
             {
@@ -360,18 +362,22 @@ public class Studio : Window
     }
     async Task Generate()
     {
-        var mode = new[] { "text", "cloud", "vision" }[engine.SelectedIndex];
+        var mode = new[] { "text", "cloud", "vision", "cloud", "cloud", "cloud" }[engine.SelectedIndex];
+        string? mimo=engine.SelectedIndex switch {3=>"mimo-v2.6-flash",4=>"mimo-v2.6-pro",5=>"deepseek/deepseek-v4.1-flash-1214",_=>null};
         if (mode != "text")
         {
             if (cloud.IsChecked != true) throw new InvalidOperationException("请先授权本项目使用云端模型");
             if (mode=="vision" && string.IsNullOrEmpty(source)) throw new InvalidOperationException("请先导入图纸");
-            var provider=(await api.Call("capabilities"))["provider"]?.ToString();
+            var caps=await api.Call("capabilities");
+            if(engine.SelectedIndex is 3 or 4 && caps["mimo_ready"]?.GetValue<bool>()!=true)throw new InvalidOperationException("请将小米密钥 OPENAI_API_KEY 注入应用启动环境后重启");
+            var provider=mimo==null?caps["provider"]?.ToString():(engine.SelectedIndex==5?"api.tokenplus.cn · ":"api.xiaomimimo.com · ")+mimo;
             if(string.IsNullOrEmpty(provider))throw new InvalidOperationException("请先在「模型设置」中配置 API");
             var attachment=mode=="vision"?$"及第 {PageNo()} 页整张预览图":"";
             if(MessageBox.Show(this,$"将向 {provider} 发送当前设计参数、绘图步骤{attachment}和本轮文字。\n{prompt.Text}\n继续？","确认云端传输",MessageBoxButton.OKCancel)!=MessageBoxResult.OK){status.Text="已取消";return;}
             await api.Call("projects/" + pid + "/consent", new { consent = true });
         }
         var args = new JsonObject { ["mode"] = mode, ["text"] = prompt.Text, ["source"] = source, ["page"] = PageNo() };
+        if(mimo!=null)args["mimo"]=mimo;
         try { await Update(await Submit(args)); prompt.Clear(); }
         finally {
             if(mode!="text") await api.Call("projects/" + pid + "/consent", new { consent = false });

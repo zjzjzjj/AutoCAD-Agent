@@ -4,9 +4,9 @@ Set-Location -LiteralPath $PSScriptRoot
 if (!$env:CAD_AGENT_WORK) { $env:CAD_AGENT_WORK='E:\codex work\CAD-Agent' }
 $work=$env:CAD_AGENT_WORK
 if (!$env:CAD_AGENT_DATA) { $env:CAD_AGENT_DATA=Join-Path $env:LOCALAPPDATA 'CadAgent\Data' }
-$desktop=Join-Path $PSScriptRoot 'dist\CadAgent\Release\net8.0-windows\CadAgent.exe'
+$url='http://127.0.0.1:18763/'
 $py=Join-Path $work 'env\Scripts\python.exe'
-if (!(Test-Path $desktop) -or !(Test-Path $py)){throw 'Run setup.ps1 first'}
+if (!(Test-Path "$PSScriptRoot\apps\web\index.html") -or !(Test-Path $py)){throw 'Run setup.ps1 first'}
 $env:TEMP=$work
 $env:TMP=$work
 $env:PYTHONDONTWRITEBYTECODE='1'
@@ -56,13 +56,11 @@ try {
         $client.WaitForExit()
     } else {
         if($Smoke){
-            $ui=Start-Process -FilePath $desktop -PassThru -WindowStyle Hidden
-            if (!$ui.WaitForExit(50000)){ $ui.Kill(); throw 'UI smoke timed out' }
+            if((Invoke-WebRequest -UseBasicParsing -Uri $url).StatusCode -ne 200){throw 'Web startup failed'}
         } else {
-            $ui=Start-Process -FilePath $desktop -PassThru
-            $ui.WaitForExit()
+            Start-Process $url
+            while (Get-Process -Id $shared.process -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
         }
-        if($ui.ExitCode -ne 0){throw "Desktop failed ($($ui.ExitCode))"}
     }
 } finally {
     Enter-CadAgentLauncher

@@ -14,6 +14,7 @@ from reportlab.pdfgen.canvas import Canvas
 os.environ.setdefault("CAD_AGENT_DATA", tempfile.mkdtemp())
 from backend import cloud, service
 from cad.design import Design, interpret
+from cad.intent import validate
 from cad.output import export, read_dxf
 from cad.program import compile_program, measure, number
 from recognition.faithful import comparison, read_faithful
@@ -60,6 +61,87 @@ def test_views_and_edits(tmp_path):
     m.items[1].v[2] -= 0.01
     with pytest.raises(ValueError):
         measure(m)
+
+
+def test_bridge_detail_array_must_fit_deck():
+    base = interpret(START)
+    post = dict(
+        id="rail",
+        op="circle",
+        view="平面",
+        layer="栏杆",
+        repeat=13,
+        v=["a+(i+1)*(length-2*a)/12", "a", "0.7*a"],
+    )
+    raw = cloud.add_details(base, {"steps": [post]})
+    with pytest.raises(ValueError, match="rail 阵列超出桥面"):
+        validate(compile_program(raw))
+    post["v"][0] = "a+i*(length-2*a)/12"
+    assert validate(compile_program(raw)).params == base.params
+
+
+@pytest.mark.parametrize(
+    "finish,content", [("length", ""), ("stop", "  "), ("stop", "invalid")]
+)
+def test_failed_cloud_reply_stops_early(monkeypatch, tmp_path, finish, content):
+    path = tmp_path / "test.bin"
+    cloud.save(path, cloud.Account(key="dummy", model="mock"))
+    sent = []
+
+    def reply(url, **kwargs):
+        sent.append(kwargs["json"]["messages"].copy())
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "choices": [{"finish_reason": finish, "message": {"content": content}}]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", reply)
+    with pytest.raises(ValueError, match="停止重试"):
+        cloud.propose(path, START, Design(), budget="standard")
+    assert len(sent) == 2
+    if not content.strip():
+        assert all(m["role"] != "assistant" for m in sent[1])
+
+
+def test_detail_recovery(monkeypatch, tmp_path):
+    path = tmp_path / "test.bin"
+    cloud.save(path, cloud.Account(key="dummy", model="mock"))
+    detail = {
+        "steps": [
+            {
+                "id": "rail",
+                "view": "立面",
+                "op": "line",
+                "v": [0, "deck+a", "length", "deck+a"],
+            }
+        ]
+    }
+    answers = iter(
+        [("length", None), ("stop", "```json\n" + json.dumps(detail) + "\n```")]
+    )
+
+    def reply(url, **kwargs):
+        finish, content = next(answers)
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "choices": [{"finish_reason": finish, "message": {"content": content}}]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", reply)
+    events = []
+    d = cloud.propose(
+        path, START + "，细节完善一些", Design(), checkpoint=events.append
+    )
+    original = interpret(START)
+    assert d.params == original.params and d.dimensions == original.dimensions
+    assert len(d.items) == len(original.items) + 1
+    assert d.usage["calls"] == len(events) == 2
 
 
 @pytest.mark.parametrize(
@@ -195,6 +277,28 @@ def test_gap(tmp_path, ext):
     assert d.reference and not d.params and src.read_bytes() == before
     assert all(max(s.v[::2]) < 90 or min(s.v[::2]) > 110 for s in d.items)
     assert any(abs(s.v[1] - s.v[3]) >= 4 for s in d.items)
+
+
+def test_web_session_and_request_limits():
+    origin = "http://127.0.0.1:18763"
+    with TestClient(service.app, base_url=origin) as browser:
+        page = browser.get("/")
+        assert page.status_code == 200
+        for count in cloud.BUDGET.values():
+            assert f"最多 {count} 次" in page.text
+        assert browser.get("/session").status_code == 403
+        headers = {"X-Cad-Client": "web"}
+        assert (
+            browser.get(
+                "/session", headers={**headers, "Origin": "https://example.org"}
+            ).status_code
+            == 401
+        )
+        session = browser.get("/session", headers=headers)
+        assert session.headers["cache-control"] == "no-store"
+        auth = {"Authorization": "Bearer " + session.json()["token"], "Origin": origin}
+        assert browser.get("/api/v1/capabilities", headers=auth).status_code == 200
+        assert browser.get("/api/v1/capabilities").status_code == 401
 
 
 def test_queue(tmp_path):
