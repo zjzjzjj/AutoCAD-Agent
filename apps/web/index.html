@@ -1,20 +1,228 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CAD Agent · 网页工作台</title><link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script><script defer src="/board.js"></script></head>
-<body>
-<header><strong>◈ CAD Agent</strong><select id="projects" aria-label="项目"></select><button id="create">＋ 新建</button><button id="refresh">刷新</button><button id="undo">撤销</button><button id="redo">重做</button><span class="space"></span><button id="settings">模型设置</button><select id="format" aria-label="导出格式"><option>DWG</option><option>DXF</option><option>PDF</option><option>PNG</option></select><button id="export" class="primary">导出图纸 ↓</button></header>
-<main>
-<aside><h3>图纸转换</h3><select id="conversion"><option value="faithful">原样复刻</option><option value="engineering">工程重建</option></select>
-<div class="row">第 <input type="number" min="1" value="1" id="page"> 页 <button id="upload">导入文件</button></div>
-<input hidden type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff">
-<div id="overlay" hidden><h3>参考底图</h3><div class="row" id="compare"></div><input type="range" id="alpha" min="0" max="100" value="30"></div>
-<h3>图层</h3><div id="layers"></div><h3>历史版本</h3><div id="history"></div></aside>
-<section><nav id="tools"></nav><div id="stage"><canvas></canvas><div id="empty"><b>开始一张图纸</b><p>拖入 PDF 或图片，或在右侧描述设计要求</p></div><div id="coords"></div></div><footer id="status" role="status">正在连接本机服务…</footer></section>
-<aside><h3>设计助手</h3><select id="engine"><option value="">本地绘图</option><option value="deepseek/deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214</option><option value="mimo-v2.6-flash">MiMo V2.6 Flash</option><option value="mimo-v2.6-pro">MiMo V2.6 Pro</option><option value="custom">自定义模型</option></select>
-<div id="remote" hidden><div class="row"><select id="budget" aria-label="单次任务请求上限" title="包含校核后的修正请求，成功即停止。模型重复返回无效方案会提前停止。"><option value="quick">快速 · 最多 2 次</option><option selected value="standard">标准 · 最多 5 次</option><option value="deep">深度 · 最多 10 次</option></select><label><input type="checkbox" id="vision">发送当前页</label></div></div>
-<textarea id="prompt" placeholder="描述要画的图或要改的尺寸，Ctrl + Enter 生成"></textarea>
-<div class="row" id="examples"></div><button id="generate" class="primary full">生成 / 修改</button>
-<div class="row" id="controls" hidden><button id="pause">暂停</button><button id="cancel">取消</button></div>
-<h3 id="info">图纸信息</h3><div id="stats"></div><p id="issues"></p><div id="params"></div><div class="row"><button id="rebuild">确认参数并重建</button><button id="alternatives">孔位比选</button><button id="verify">校核</button></div><div id="options"></div></aside>
-</main>
-<dialog id="config"><form id="account"><h3>模型设置</h3><p id="providers"></p><h3>自定义接口</h3><input name="url" type="url" required placeholder="HTTPS API 地址"><input name="model" required placeholder="文字模型 ID"><input name="vision" placeholder="视觉模型 ID"><input type="password" required name="key" placeholder="API Key" autocomplete="off"><div class="row"><button type="button" id="close">关闭</button><button class="primary">加密保存</button></div></form></dialog>
-</body></html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>CAD Agent · 绘图工作台</title>
+    <link rel="stylesheet" href="/studio.css" />
+    <script defer src="/studio.js"></script>
+    <script defer src="/board.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+          <path fill="#5C91FF" d="M17 1 1 30h8L21 8z" />
+          <path fill="#9DC7FF" d="M17 1h4l15 29h-8L17 9z" />
+          <path fill="#3569F6" d="m12 26 5-9 8 15z" />
+        </svg>
+        CAD Agent
+      </div>
+      <span class="slash"></span>
+      <div class="project">
+        <i data-icon="file"></i
+        ><select id="projects" aria-label="切换项目"></select
+        ><span id="revision"></span>
+      </div>
+      <button id="create" class="subtle" title="新建项目">
+        <i data-icon="plus"></i><span>新建</span>
+      </button>
+      <button id="refresh" class="icon" title="重新加载项目" aria-label="刷新">
+        <i data-icon="refresh"></i>
+      </button>
+      <div class="space"></div>
+      <span id="connection">连接中</span>
+      <button id="settings" class="subtle" title="模型设置" aria-label="模型设置">
+        <i data-icon="settings"></i><span>模型设置</span>
+      </button>
+      <div class="exports">
+        <select id="format" aria-label="导出格式">
+          <option>DWG</option>
+          <option>DXF</option>
+          <option>PDF</option>
+          <option>PNG</option></select
+        ><button id="export" class="primary"><i data-icon="download"></i>导出<span>图纸</span></button>
+      </div>
+    </header>
+    <main>
+      <aside id="library">
+        <div class="block import">
+          <h2><i data-icon="folder"></i>图纸转换</h2>
+          <button id="upload">
+            <i data-icon="upload"></i><span>导入图纸<small>PDF、PNG、JPG 等</small></span>
+          </button>
+          <input hidden type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff" />
+          <div class="row">
+            <select id="conversion" aria-label="转换方式">
+              <option value="faithful">原样复刻</option>
+              <option value="engineering">工程重建</option>
+            </select>
+            <label class="page"
+              >第<input type="number" min="1" value="1" id="page" aria-label="导入页码" />页</label
+            >
+          </div>
+          <div id="overlay" hidden>
+            <h3>参考底图</h3>
+            <div class="row" id="compare"></div>
+            <input type="range" id="alpha" min="0" max="100" value="30" aria-label="底图不透明度" />
+          </div>
+        </div>
+        <div class="block stack">
+          <h2>
+            <i data-icon="layers"></i>图层<span id="layerCount" class="count"></span
+            ><span class="space"></span
+            ><button id="toggleLayers" class="icon" title="全部隐藏" aria-label="全部隐藏">
+              <i data-icon="eye"></i>
+            </button>
+          </h2>
+          <div id="layers"></div>
+        </div>
+        <div class="block history">
+          <h2>
+            <i data-icon="history"></i>历史版本<span class="space"></span
+            ><span id="versionCount" class="count"></span>
+          </h2>
+          <div id="history"></div>
+        </div>
+      </aside>
+      <section id="stage" aria-label="绘图工作区">
+        <canvas aria-label="CAD 图纸"></canvas>
+        <nav id="tools" class="float" aria-label="绘图工具">
+          <button id="undo" title="撤销 · Ctrl Z" aria-label="撤销"><i data-icon="undo"></i></button>
+          <button id="redo" title="重做 · Ctrl Y" aria-label="重做"><i data-icon="redo"></i></button>
+        </nav>
+        <div id="empty" hidden>
+          <i data-icon="draft"></i><b>开始一张图纸</b><span>拖入 PDF 或图片，或向设计助手描述需求</span>
+        </div>
+        <div id="axis" aria-hidden="true">
+          <svg width="64" height="64" viewBox="0 0 64 64">
+            <path stroke="#50d9b0" d="M14 52V14m-4 5 4-6 4 6" fill="none" />
+            <path stroke="#ff8188" d="M14 52H50m-5-4 6 4-6 4" fill="none" />
+            <rect x="11" y="49" width="6" height="6" fill="#bac9e1" />
+            <text fill="#50d9b0" x="11" y="10">Y</text>
+            <text fill="#ff8188" x="54" y="56">X</text>
+          </svg>
+        </div>
+        <div id="viewTools" class="float">
+          <button id="grid" class="active" aria-pressed="true" title="显示网格" aria-label="显示网格">
+            <i data-icon="grid"></i></button
+          ><em></em>
+          <button id="minus" aria-label="缩小" title="缩小"><i data-icon="minus"></i></button>
+          <button id="zoom" title="重置缩放">100%</button>
+          <button id="plus" aria-label="放大" title="放大"><i data-icon="plus"></i></button><em></em>
+          <button id="fit" aria-label="适合窗口" title="适合窗口 · F"><i data-icon="fit"></i></button>
+          <button id="focus" aria-pressed="false" aria-label="专注画布" title="隐藏侧栏">
+            <i data-icon="focus"></i>
+          </button>
+        </div>
+        <div id="toolHint" hidden></div>
+        <div id="message" hidden></div>
+      </section>
+      <aside id="inspector">
+        <div class="block assistant">
+          <h2>
+            <i data-icon="spark"></i>设计助手<span class="space"></span
+            ><button
+              id="collapse"
+              class="icon"
+              aria-label="展开或收起设计助手"
+              aria-expanded="true"
+              title="收起或展开"
+            >
+              <i data-icon="up"></i>
+            </button>
+          </h2>
+          <div id="assistantBody">
+            <div class="model">
+              <i data-icon="chip"></i
+              ><select id="engine" aria-label="绘图模型">
+                <option value="">本地绘图</option>
+                <option value="deepseek/deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214</option>
+                <option value="mimo-v2.6-flash">MiMo V2.6 Flash</option>
+                <option value="mimo-v2.6-pro">MiMo V2.6 Pro</option>
+                <option value="custom">自定义模型</option>
+              </select>
+            </div>
+            <div id="remote" hidden>
+              <div class="row">
+                <select
+                  id="budget"
+                  aria-label="单次任务请求上限"
+                  title="包含校核后的修正请求，成功即停止。模型重复返回无效方案会提前停止。"
+                >
+                  <option value="quick">快速 · 最多 2 次</option>
+                  <option selected value="standard">标准 · 最多 5 次</option>
+                  <option value="deep">深度 · 最多 10 次</option></select
+                ><label><input type="checkbox" id="vision" />发送当前页</label>
+              </div>
+            </div>
+            <div class="compose">
+              <textarea
+                id="prompt"
+                aria-label="绘图需求"
+                placeholder="描述想画的图形，或输入修改要求…"
+              ></textarea>
+              <div class="row">
+                <kbd>Ctrl + Enter</kbd
+                ><button id="generate" class="primary"><i data-icon="send"></i>生成图纸</button>
+              </div>
+            </div>
+            <div id="examples"><span>试一试</span></div>
+          </div>
+          <div class="row" id="controls" hidden>
+            <button id="pause">暂停</button><button id="cancel">取消</button>
+          </div>
+        </div>
+        <div class="tabs" aria-label="图纸属性">
+          <button id="parametersTab" aria-pressed="true"><i data-icon="sliders"></i>设计参数</button>
+          <button id="reportTab" aria-pressed="false">
+            <i data-icon="check"></i>图纸校核<span id="notice" hidden></span>
+          </button>
+        </div>
+        <div id="parametersPane">
+          <div id="params"></div>
+          <div class="row actions">
+            <button id="rebuild"><i data-icon="refresh"></i>应用参数并重建</button
+            ><button id="alternatives">孔位比选</button>
+          </div>
+          <div id="options"></div>
+        </div>
+        <div id="reportPane" hidden>
+          <button id="verify"><i data-icon="check"></i>重新校核</button>
+          <div id="stats"></div>
+          <p id="usage"></p>
+          <p id="issues"></p>
+        </div>
+      </aside>
+    </main>
+    <footer>
+      <div id="status" role="status">正在连接本机服务…</div>
+      <span id="info"></span><em></em> <span id="coords">X 0.00　 Y 0.00</span><em></em>
+      <button id="snap" class="active" aria-pressed="true" title="对象捕捉">
+        <i data-icon="snap"></i>捕捉
+      </button>
+    </footer>
+    <dialog id="config">
+      <form id="account">
+        <h2><i data-icon="settings"></i>模型设置</h2>
+        <p id="providers"></p>
+        <h3>自定义接口</h3>
+        <input name="url" type="url" required placeholder="HTTPS API 地址" /><input
+          name="model"
+          required
+          placeholder="文字模型 ID"
+        /><input name="vision" placeholder="视觉模型 ID（可选）" /><input
+          type="password"
+          required
+          name="key"
+          placeholder="API Key"
+          autocomplete="off"
+        />
+        <div class="row">
+          <button type="button" id="close">关闭</button><button class="primary">加密保存</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

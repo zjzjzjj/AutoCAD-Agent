@@ -1,175 +1,581 @@
 'use strict'
-const $=id=>document.getElementById(id), canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d')
-const api='/api/v1/', models=$('engine'), say=msg=>$('status').textContent=msg
-let token='',row,design,session,task,busy=false,previous=[],future=[],source='',background,difference,compare='叠加',hidden=new Set()
-const button=(box,label,fn)=>{let b=document.createElement('button');b.textContent=label;b.onclick=fn;$(box).append(b);return b}
-async function call(path,data,blob=false){
- const form=data instanceof FormData
- let res=await fetch(path.startsWith('/')?path:api+path,{method:data?'POST':'GET',headers:{Authorization:'Bearer '+token,...(data&&!form?{'Content-Type':'application/json'}:{})},body:form?data:JSON.stringify(data)})
- if(!res.ok){let msg=(await res.json().catch(()=>({}))).detail;throw Error(typeof msg=='string'?msg:JSON.stringify(msg||res.status))}
- return blob?res.blob():res.json()
+const $ = (id) => document.getElementById(id),
+  canvas = document.querySelector('canvas'),
+  ctx = canvas.getContext('2d')
+const glyphs = {
+  focus: 'M3 10V4h6m6 0h6v6M3 14v6h6m6 0h6v-6M8 8h8v8H8z',
+  file: 'M6 3h8l5 5v13H6z M14 3v6h5 M9 13h7M9 17h4',
+  plus: 'M5 12h14 M12 5v14',
+  minus: 'M5 12h14',
+  refresh: 'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5M4 14a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
+  settings:
+    'M10 3h4l.6 2.4 2.3 1.3 2.4-.7 2 3.5-1.8 1.7v2.5l1.8 1.6-2 3.5-2.4-.8-2.3 1.3L14 22h-4l-.6-2.7L7.1 18l-2.4.8-2-3.5 1.8-1.6v-2.5L2.7 9.5l2-3.5 2.4.7 2.3-1.3z M15.3 12.4a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  upload: 'M12 16V3M6 9l6-6 6 6M4 15v5h16v-5',
+  folder: 'M3 7V5h7l2 2h8v3M3 7v12h16l3-9H6l-3 9',
+  layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  eye: 'M2 12Q12-3 22 12 12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  off: 'M3 3l18 18M9 5.5Q16 3 22 12l-3 4M6 7l-4 5q6 9 14 6',
+  history: 'M3 4v5h5M3 9a9 9 0 1 1 .5 7M12 7v6l4 2',
+  undo: 'M9 5 3 11l6 6M4 11h10q7 0 7 8',
+  redo: 'M15 5l6 6-6 6m5-6H10q-7 0-7 8',
+  select: 'M4 3l16 9-7 1.5L9 20z',
+  pan: 'M7 11V6a1.6 1.6 0 0 1 3.2 0v4-6a1.6 1.6 0 0 1 3.2 0v6-5a1.6 1.6 0 0 1 3.2 0v6-3a1.6 1.6 0 0 1 3.2 0v7a7 7 0 0 1-12 5l-5-7a1.8 1.8 0 0 1 2.8-2.1L7 13z',
+  line: 'M3 17h4v4H3zM17 3h4v4h-4zM7 17 17 7',
+  rect: 'M3 5h18v14H3z',
+  circle: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 12h.1',
+  measure: 'M2 16 16 2l6 6L8 22z M6 12l3 3m0-6 2 2m1-5 3 3',
+  scale: 'M4 5v14M20 5v14M4 12h16M8 8l-4 4 4 4m8-8 4 4-4 4',
+  copy: 'M8 8h13v13H8zM16 5V3H3v13h2',
+  rotate: 'M4 4v6h6M4 10a8 8 0 1 1 1 7',
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  fit: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  snap: 'M3 12h5m8 0h5M12 3v5m0 8v5M5 5h14v14H5z',
+  spark: 'M10 3q1 9 9 10-8 1-9 9-1-8-9-9Q9 12 10 3zM19 2v6m-3-3h6',
+  up: 'M6 15l6-6 6 6',
+  chip: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+  send: 'M21 3 3 10l8 3 3 8zM11 13 21 3',
+  sliders:
+    'M4 8h9m4 0h3M4 16h4m4 0h8M17 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 16a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  check: 'M12 2 4 5v7q0 6 8 10 8-4 8-10V5zM8 12l3 3 5-6',
+  draft: 'M12 5 4 21m8-16 8 16M4 12q8 10 16 0M12 2v3',
 }
-function execute(fn){
- return async e=>{
- if(busy)return
- busy=true
- document.querySelectorAll('header,aside button:not(#pause,#cancel),aside select,nav').forEach(n=>n.inert=true)
- $('controls').inert=false
- say('正在处理…')
- try{await fn(e)}catch(err){say(err.message)}
- finally{busy=false;task=null;$('controls').hidden=true;document.querySelectorAll('[inert]').forEach(n=>n.inert=false)}
- }
+function icon(key, el = document.createElement('i')) {
+  el.setAttribute('aria-hidden', 'true')
+  el.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + glyphs[key] + '"/></svg>'
+  return el
 }
-const bind=(id,fn)=>$(id).onclick=execute(fn)
-function body(extra={}){return {project:row.project,revision:row.revision,...extra}}
-async function projects(){
- let rows=await call('projects')
- $('projects').replaceChildren(...rows.map(x=>new Option(x.name+' · R'+x.revision,x.project)))
- if(row)$('projects').value=row.project
- return rows
+document.querySelectorAll('[data-icon]').forEach((el) => icon(el.dataset.icon, el))
+const layerColors = {
+  桥面: '#d6e7ff',
+  拱轴: '#44e1c6',
+  标注: '#80b7ff',
+  中心线: '#40c4c4',
+  说明: '#ffc580',
+  投影示意: '#93abd0',
+  图名: '#78e0df',
+  栏杆: '#98b9fc',
+  支承: '#c3d6ff',
+  墩身: '#86d6ff',
+  盖梁: '#c2cfff',
+  承台: '#76e1c9',
+  桩基: '#ffcb91',
+  上部结构: '#a5bfff',
+  支座: '#c7abff',
+  轮廓: '#e2edff',
+  辅助: '#8c9fba',
+  草绘: '#89e5ff',
 }
-async function update(r,record=true){
- if(record && row?.project===r.project){previous.push(row.revision);future=[]}
- if(record===false){previous=[];future=[]}
- row=r; design=r.design
- selected.clear();hidden.clear();anchor=null;drag=null;source='';background=difference=null;compare='叠加'
- $('empty').hidden=!!design.items.length
- $('overlay').hidden=true
- $('layers').replaceChildren()
- for(let l of new Set([...design.items,...r.check.guides].map(i=>i.layer))){
- let line=document.createElement('label'),cb=document.createElement('input')
- cb.type='checkbox';cb.checked=true;cb.onchange=()=>{cb.checked?hidden.delete(l):hidden.add(l);selected.clear();paint()}
- line.append(cb,l);$('layers').append(line)
- }
- $('info').textContent='R'+r.revision+' · '+r.check.entities+' 个图元'+(design.reference?' · 参考图':' · mm')
- $('stats').textContent=Object.entries(r.check.stats).map(([k,v])=>k+'   '+v).join('\n')
- if(design.usage.calls)$('stats').textContent+='\n'+design.source+' · 请求 '+design.usage.calls+' 次，输出 '+design.usage.output_tokens+' token'
- $('issues').textContent=r.check.issues.join('\n')
- $('params').replaceChildren();$('options').replaceChildren()
- for(let [k,v] of Object.entries(design.params)){
- let label=document.createElement('label'),input=document.createElement('input')
- input.type='number';input.step='any';input.value=v;input.name=k
- label.append((design.program.labels?.[k]||k)+(design.origins[k]=='设计假设'?' · 假设':''),input);$('params').append(label)
- }
- $('rebuild').hidden=!Object.keys(design.params).length&&!design.reference
- $('alternatives').hidden=!design.params.hole_diameter
- fit()
- await projects()
- $('history').replaceChildren()
- for(let h of await call('projects/'+row.project+'/history')){
- let b=button('history','R'+h.revision+'  '+h.description,execute(()=>apply({mode:'restore',restore:h.revision})))
- b.classList.toggle('active',h.revision===row.revision)
- }
- let id=design.source.split('|')[1]?.trim()
- if(id && design.overlay.length===4){
- let [file,page]=id.split('/')
- source=file;$('page').value=page
- background=await createImageBitmap(await call('image/'+id+(design.source.startsWith('原样复刻')?'?trace=true':''),null,true))
- $('overlay').hidden=false;paint()
- }
- say('R'+r.revision+' 已保存  ·  滚轮缩放，中键平移，Ctrl 多选')
+function layerColor(layer) {
+  const palette = ['#abc7ff', '#82d9eb', '#b4e2c7', '#dccaff', '#f9dab8', '#bacdee']
+  let n = 0
+  for (const ch of layer) n = (n * 31 + ch.charCodeAt(0)) % palette.length
+  return Object.hasOwn(layerColors, layer) ? layerColors[layer] : palette[n]
 }
-async function openProject(){await update(await call('projects/'+$('projects').value),false)}
-async function create(name){await update(await call('projects',{name}),false)}
-bind('refresh',openProject)
-$('projects').onchange=execute(openProject)
-bind('create',async()=>{let name=prompt('项目名称','新图纸');if(name?.trim())await create(name);else say('已取消')})
-const apply=async args=>update(await call('drawings/apply',body(args)))
-async function travel(a,b){
- if(!a.length)return say('没有更多记录')
- let old=row.revision,r=await call('drawings/apply',body({mode:'restore',restore:a.at(-1)}))
- a.pop();b.push(old);await update(r,null)
+function layerList() {
+  const counts = new Map()
+  for (const item of [...design.items, ...row.check.guides])
+    counts.set(item.layer, (counts.get(item.layer) || 0) + 1)
+  $('layerCount').textContent = counts.size
+  $('layers').replaceChildren()
+  for (const [name, count] of counts) {
+    const label = document.createElement('label'),
+      box = document.createElement('input'),
+      dot = document.createElement('span'),
+      title = document.createElement('span'),
+      n = document.createElement('small')
+    box.type = 'checkbox'
+    box.checked = !hidden.has(name)
+    box.setAttribute('aria-label', name)
+    dot.className = 'swatch'
+    dot.style.backgroundColor = layerColor(name)
+    title.className = 'layerName'
+    title.textContent = name
+    n.textContent = count
+    label.append(box, dot, title, n, icon('eye'))
+    $('layers').append(label)
+    box.onchange = () => {
+      box.checked ? hidden.delete(name) : hidden.add(name)
+      selected.clear()
+      syncLayers()
+      paint()
+    }
+  }
+  syncLayers()
 }
-bind('undo',()=>travel(previous,future))
-bind('redo',()=>travel(future,previous))
-async function action(action){
- if(!task)return
- return call('/api/v2/tasks/'+task.id+'/actions',{session,action,preview:task.preview||''})
+function syncLayers() {
+  for (const label of $('layers').children) {
+    const show = !hidden.has(label.querySelector('.layerName').textContent)
+    label.querySelector('input').checked = show
+    label.classList.toggle('off', !show)
+    icon(show ? 'eye' : 'off', label.querySelector('i'))
+  }
+  let toggle = $('toggleLayers')
+  toggle.disabled = !$('layers').childElementCount
+  toggle.title = hidden.size ? '全部显示' : '全部隐藏'
+  toggle.setAttribute('aria-label', toggle.title)
+  icon(hidden.size ? 'off' : 'eye', toggle.querySelector('i'))
 }
-$('cancel').onclick=()=>action('cancel').catch(e=>say(e.message))
-$('pause').onclick=()=>action(task?.state==='paused'?'resume':'pause').catch(e=>say(e.message))
-async function submit(args){
- let op=crypto.randomUUID().replaceAll('-','')
- let result=await call('/api/v2/tasks',body({session,operation:op,budget:$('budget').value,...args}))
- $('controls').hidden=false
- while(true){
- task=await call('/api/v2/tasks/'+result.id)
- say(task.message)
- $('pause').textContent=task.state==='paused'?'继续':'暂停'
- if(task.state==='preview')break
- if(!['planning','queued','paused'].includes(task.state))throw Error(task.message)
- await new Promise(resolve=>setTimeout(resolve,350))
- }
- $('controls').hidden=true
- if(args.conversion==='engineering'||args.mode==='cloud'||args.mode==='vision'){
- let saved=row
- row=task;design=row.design;hidden.clear();selected.clear();background=difference=null;$('empty').hidden=true;fit()
- await new Promise(resolve=>setTimeout(resolve,180))
- let ok=confirm(task.message+'\n'+task.design.source.split('|')[0]+'\n'+task.check.issues.join('\n')+'\n保存此预览为新版本？')
- row=saved;design=row.design
- if(!ok){await action('cancel');await update(saved,null);return false}
- }
- await action('confirm')
- await update(await call('projects/'+row.project))
- return true
+$('toggleLayers').onclick = () => {
+  if (hidden.size) hidden.clear()
+  else for (const title of $('layers').querySelectorAll('.layerName')) hidden.add(title.textContent)
+  selected.clear()
+  syncLayers()
+  paint()
 }
-models.onchange=()=>{$('remote').hidden=!models.value}
-const generate=execute(async()=>{
- let text=$('prompt').value.trim(),model=models.value,vision=!!model&&$('vision').checked
- if(!text&&!vision)throw Error('请输入绘图需求')
- let args={text,mode:model?(vision?'vision':'cloud'):'text'}
- if(model){
- let caps=await call('capabilities'),host=caps.provider
- if(model.startsWith('deepseek/'))host='api.tokenplus.cn'
- if(model.startsWith('mimo-'))host='api.xiaomimimo.com'
- if(!host)throw Error('请在模型设置中配置接口')
- if(model!=='custom')args.mimo=model
- if(vision){
- if(!source)throw Error('请先导入图纸')
- Object.assign(args,{source,page:Number($('page').value),conversion:design.source.startsWith('原样复刻')?'faithful':'engineering'})
- }
- if(!confirm('向 '+host+' 发送设计参数、绘图步骤'+(vision?'、导入页预览':'')+'和本轮请求？\n'+text))return say('已取消')
- await call('projects/'+row.project+'/consent',{consent:true})
- }
- try{if(await submit(args))$('prompt').value=''}finally{if(model)await call('projects/'+row.project+'/consent',{consent:false})}
+function report(check) {
+  $('stats').replaceChildren()
+  for (const [key, value] of Object.entries(check.stats)) {
+    let line = document.createElement('div'),
+      n = document.createElement('b')
+    line.className = 'row'
+    n.textContent = value
+    line.append(key, n)
+    $('stats').append(line)
+  }
+  $('issues').textContent = check.issues.join('\n')
+  $('notice').hidden = !check.entities || !check.issues.length
+  $('reportTab').title = check.issues.length ? check.issues.join('\n') : '查看校核结果'
+}
+function switchPane(showReport) {
+  $('parametersPane').hidden = showReport
+  $('reportPane').hidden = !showReport
+  $('parametersTab').setAttribute('aria-pressed', !showReport)
+  $('reportTab').setAttribute('aria-pressed', showReport)
+}
+$('parametersTab').onclick = () => switchPane(false)
+$('reportTab').onclick = () => switchPane(true)
+$('collapse').onclick = () => {
+  const pane = $('assistantBody')
+  pane.hidden = !pane.hidden
+  $('collapse').setAttribute('aria-expanded', !pane.hidden)
+}
+function syncCompare() {
+  for (const btn of $('compare').children) btn.classList.toggle('active', btn.textContent === compare)
+}
+
+const api = '/api/v1/',
+  models = $('engine'),
+  say = (msg, error = false) => {
+    const el = $('status')
+    el.textContent = msg
+    el.title = msg
+    el.classList.toggle('error', error)
+    const message = $('message')
+    message.hidden = !error && !task
+    message.textContent = msg
+    message.classList.toggle('error', error)
+  }
+let token = '',
+  row,
+  design,
+  session,
+  task,
+  busy = false,
+  previous = [],
+  future = [],
+  source = '',
+  background,
+  difference,
+  compare = '叠加',
+  hidden = new Set()
+const button = (box, label, fn) => {
+  let b = document.createElement('button')
+  b.textContent = label
+  b.onclick = fn
+  $(box).append(b)
+  return b
+}
+async function call(path, data, blob = false) {
+  const form = data instanceof FormData
+  let res = await fetch(path.startsWith('/') ? path : api + path, {
+    method: data ? 'POST' : 'GET',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(data && !form ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: !data ? undefined : form ? data : JSON.stringify(data),
+  })
+  if (!res.ok) {
+    let msg = (await res.json().catch(() => ({}))).detail
+    throw Error(typeof msg == 'string' ? msg : JSON.stringify(msg || res.status))
+  }
+  return blob ? res.blob() : res.json()
+}
+function execute(fn) {
+  return async (e) => {
+    if (busy) return
+    busy = true
+    document
+      .querySelectorAll('header,aside button:not(#pause,#cancel),aside select,nav')
+      .forEach((n) => (n.inert = true))
+    $('controls').inert = false
+    say('正在处理…')
+    try {
+      await fn(e)
+    } catch (err) {
+      say(err.message, true)
+    } finally {
+      busy = false
+      task = null
+      if (!$('message').classList.contains('error')) $('message').hidden = true
+      $('controls').hidden = true
+      document.querySelectorAll('[inert]').forEach((n) => (n.inert = false))
+    }
+  }
+}
+const bind = (id, fn) => ($(id).onclick = execute(fn))
+const historyLabels = new Map(
+  Object.entries({
+    import: '导入图纸',
+    restore: '恢复历史版本',
+    parameters: '修改参数',
+    edit: '编辑图元',
+    scale: '比例校准',
+    vision: '图纸识别',
+    text: '文字绘图',
+    cloud: '云端绘图',
+  }),
+)
+function body(extra = {}) {
+  return { project: row.project, revision: row.revision, ...extra }
+}
+async function projects() {
+  let rows = await call('projects')
+  $('projects').replaceChildren(...rows.map((x) => new Option(x.name, x.project)))
+  if (row) $('projects').value = row.project
+  return rows
+}
+async function update(r, record = true) {
+  if (record && row?.project === r.project) {
+    previous.push(row.revision)
+    future = []
+  }
+  if (record === false) {
+    previous = []
+    future = []
+  }
+  row = r
+  design = r.design
+  selected.clear()
+  hidden.clear()
+  anchor = null
+  drag = null
+  source = ''
+  background = difference = null
+  compare = '叠加'
+  $('empty').hidden = !!design.items.length
+  $('overlay').hidden = true
+  layerList()
+  syncCompare()
+  $('undo').disabled = !previous.length
+  $('redo').disabled = !future.length
+  $('revision').textContent = 'R' + r.revision
+  $('info').textContent = r.check.entities + ' 个图元' + (design.reference ? ' · 参考图' : ' · mm')
+  report(r.check)
+  $('usage').textContent = design.usage.calls
+    ? design.source.split('|')[0] +
+      ' · 请求 ' +
+      design.usage.calls +
+      ' 次，输出 ' +
+      design.usage.output_tokens +
+      ' token'
+    : ''
+  if (record === false || !Object.keys(design.params).length)
+    switchPane(!Object.keys(design.params).length && !!design.items.length)
+  $('params').replaceChildren()
+  $('options').replaceChildren()
+  for (let [k, v] of Object.entries(design.params)) {
+    let label = document.createElement('label'),
+      input = document.createElement('input')
+    input.type = 'number'
+    input.step = 'any'
+    input.value = v
+    input.name = k
+    const title = design.program.labels?.[k] || k
+    label.append(title)
+    input.setAttribute('aria-label', title)
+    if (design.origins[k] === '设计假设') {
+      let tag = document.createElement('small')
+      tag.textContent = '假设'
+      label.append(tag)
+    }
+    label.append(input)
+    $('params').append(label)
+  }
+  $('rebuild').hidden = !Object.keys(design.params).length && !design.reference
+  $('alternatives').hidden = !design.params.hole_diameter
+  fit()
+  await projects()
+  $('history').replaceChildren()
+  for (let h of await call('projects/' + row.project + '/history')) {
+    let b = button(
+      'history',
+      '',
+      execute(() => apply({ mode: 'restore', restore: h.revision })),
+    )
+    let badge = document.createElement('b'),
+      desc = document.createElement('span')
+    badge.textContent = 'R' + h.revision
+    desc.textContent = historyLabels.get(h.description) || h.description
+    desc.className = 'description'
+    b.append(badge, desc)
+    b.title = desc.textContent
+    b.disabled = h.revision === row.revision
+    b.classList.toggle('active', h.revision === row.revision)
+  }
+  $('versionCount').textContent = $('history').childElementCount
+  let id = design.source.split('|')[1]?.trim()
+  if (id && design.overlay.length === 4) {
+    let [file, page] = id.split('/')
+    source = file
+    $('page').value = page
+    background = await createImageBitmap(
+      await call(
+        'image/' + id + (design.source.startsWith('原样复刻') ? '?trace=true' : ''),
+        null,
+        true,
+      ),
+    )
+    $('overlay').hidden = false
+    paint()
+  }
+  say('R' + r.revision + ' 已保存  ·  滚轮缩放，中键平移，Ctrl 多选')
+}
+async function openProject() {
+  await update(await call('projects/' + $('projects').value), false)
+}
+async function create(name) {
+  await update(await call('projects', { name }), false)
+}
+bind('refresh', openProject)
+$('projects').onchange = execute(openProject)
+bind('create', async () => {
+  let name = prompt('项目名称', '新图纸')
+  if (name?.trim()) await create(name)
+  else say('已取消')
 })
-$('generate').onclick=generate
-$('prompt').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter')generate()}
-for(let [title,value] of [['拱桥','帮我生成一个长20m、宽5m的拱桥'],['提高拱顶','把拱顶提高1m，桥面宽度保持不变'],['阵列','画一个外径120的正六边形，分度圆直径80，6个直径8的孔']])button('examples',title,()=>{$('prompt').value=value;$('prompt').focus()})
-const importFile=execute(async file=>{
- if(!file)return
- let form=new FormData();form.append('file',file)
- let src=await call('imports?project='+row.project,form)
- await submit({mode:'import',source:src.source,page:Number($('page').value),conversion:$('conversion').value})
+const apply = async (args) => update(await call('drawings/apply', body(args)))
+async function travel(a, b) {
+  if (!a.length) return say('没有更多记录')
+  let old = row.revision,
+    r = await call('drawings/apply', body({ mode: 'restore', restore: a.at(-1) }))
+  a.pop()
+  b.push(old)
+  await update(r, null)
+}
+bind('undo', () => travel(previous, future))
+bind('redo', () => travel(future, previous))
+async function action(action) {
+  if (!task) return
+  return call('/api/v2/tasks/' + task.id + '/actions', { session, action, preview: task.preview || '' })
+}
+$('cancel').onclick = () => action('cancel').catch((e) => say(e.message))
+$('pause').onclick = () =>
+  action(task?.state === 'paused' ? 'resume' : 'pause').catch((e) => say(e.message))
+async function submit(args) {
+  let op = crypto.randomUUID().replaceAll('-', '')
+  let result = await call(
+    '/api/v2/tasks',
+    body({ session, operation: op, budget: $('budget').value, ...args }),
+  )
+  $('controls').hidden = false
+  while (true) {
+    task = await call('/api/v2/tasks/' + result.id)
+    say(task.message)
+    $('pause').textContent = task.state === 'paused' ? '继续' : '暂停'
+    if (task.state === 'preview') break
+    if (!['planning', 'queued', 'paused'].includes(task.state)) throw Error(task.message)
+    await new Promise((resolve) => setTimeout(resolve, 350))
+  }
+  $('controls').hidden = true
+  if (args.conversion === 'engineering' || args.mode === 'cloud' || args.mode === 'vision') {
+    let saved = row
+    row = task
+    design = row.design
+    hidden.clear()
+    selected.clear()
+    background = difference = null
+    $('empty').hidden = true
+    fit()
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    let ok = confirm(
+      task.message +
+        '\n' +
+        task.design.source.split('|')[0] +
+        '\n' +
+        task.check.issues.join('\n') +
+        '\n保存此预览为新版本？',
+    )
+    row = saved
+    design = row.design
+    if (!ok) {
+      await action('cancel')
+      await update(saved, null)
+      return false
+    }
+  }
+  await action('confirm')
+  await update(await call('projects/' + row.project))
+  return true
+}
+models.onchange = () => {
+  $('remote').hidden = !models.value
+}
+const generate = execute(async () => {
+  let text = $('prompt').value.trim(),
+    model = models.value,
+    vision = !!model && $('vision').checked
+  if (!text && !vision) throw Error('请输入绘图需求')
+  let args = { text, mode: model ? (vision ? 'vision' : 'cloud') : 'text' }
+  if (model) {
+    let caps = await call('capabilities'),
+      host = caps.provider
+    if (model.startsWith('deepseek/')) host = 'api.tokenplus.cn'
+    if (model.startsWith('mimo-')) host = 'api.xiaomimimo.com'
+    if (!host) throw Error('请在模型设置中配置接口')
+    if (model !== 'custom') args.mimo = model
+    if (vision) {
+      if (!source) throw Error('请先导入图纸')
+      Object.assign(args, {
+        source,
+        page: Number($('page').value),
+        conversion: design.source.startsWith('原样复刻') ? 'faithful' : 'engineering',
+      })
+    }
+    if (
+      !confirm(
+        '向 ' +
+          host +
+          ' 发送设计参数、绘图步骤' +
+          (vision ? '、导入页预览' : '') +
+          '和本轮请求？\n' +
+          text,
+      )
+    )
+      return say('已取消')
+    await call('projects/' + row.project + '/consent', { consent: true })
+  }
+  try {
+    if (await submit(args)) $('prompt').value = ''
+  } finally {
+    if (model) await call('projects/' + row.project + '/consent', { consent: false })
+  }
 })
-$('upload').onclick=()=>$('file').click()
-$('file').onchange=e=>{importFile(e.target.files[0]);e.target.value=''}
-window.ondragover=e=>e.preventDefault()
-window.ondrop=e=>{e.preventDefault();importFile(e.dataTransfer.files[0])}
-for(let name of ['原图','线稿','叠加','差异'])button('compare',name,execute(async()=>{
- if(name==='差异'&&!difference)difference=await createImageBitmap(await call('comparison/'+row.project+'/'+row.revision,null,true))
- compare=name;paint();say(name==='差异'?'红色表示底图未覆盖边缘，蓝色表示新增线条':name)
-}))
-$('alpha').oninput=()=>{compare='叠加';paint()}
-function params(){return Object.fromEntries([...$('params').querySelectorAll('input')].map(n=>[n.name,n.valueAsNumber]))}
-bind('rebuild',()=>{if(design.kind!=='general'||confirm('已校准比例并核对尺寸？'))return apply({mode:'parameters',params:params()})})
-bind('alternatives',async()=>{
- let r=await call('designs/alternatives',body());$('options').replaceChildren()
- for(let o of r.options)button('options',o.label,execute(()=>apply({mode:'parameters',params:{[r.parameter]:o.value}})))
- say('点击方案保存新版本')
+$('generate').onclick = generate
+$('prompt').onkeydown = (e) => {
+  if (e.ctrlKey && e.key === 'Enter') generate()
+}
+for (let [title, value] of [
+  ['拱桥', '帮我生成一个长20m、宽5m的拱桥'],
+  ['提高拱顶', '把拱顶提高1m，桥面宽度保持不变'],
+  ['阵列', '画一个外径120的正六边形，分度圆直径80，6个直径8的孔'],
+])
+  button('examples', title, () => {
+    $('prompt').value = value
+    $('prompt').focus()
+  })
+const importFile = execute(async (file) => {
+  if (!file) return
+  let form = new FormData()
+  form.append('file', file)
+  let src = await call('imports?project=' + row.project, form)
+  await submit({
+    mode: 'import',
+    source: src.source,
+    page: Number($('page').value),
+    conversion: $('conversion').value,
+  })
 })
-bind('verify',async()=>{let r=await call('drawings/verify',body());say(r.entities+' 个实体 · '+(r.issues.join('，')||'几何检查通过'))})
-bind('export',async()=>{
- let format=$('format').value.toLowerCase()
- let r=await call('drawings/export',body({format}))
- let blob=await call('download/'+r.operation,null,true)
- let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='CAD-R'+r.revision+'.'+format;a.click()
- setTimeout(()=>URL.revokeObjectURL(a.href),30000);say('已生成 '+a.download)
+$('upload').onclick = () => $('file').click()
+$('file').onchange = (e) => {
+  importFile(e.target.files[0])
+  e.target.value = ''
+}
+window.ondragover = (e) => e.preventDefault()
+window.ondrop = (e) => {
+  e.preventDefault()
+  importFile(e.dataTransfer.files[0])
+}
+for (let name of ['原图', '线稿', '叠加', '差异'])
+  button(
+    'compare',
+    name,
+    execute(async () => {
+      if (name === '差异' && !difference)
+        difference = await createImageBitmap(
+          await call('comparison/' + row.project + '/' + row.revision, null, true),
+        )
+      compare = name
+      syncCompare()
+      paint()
+      say(name === '差异' ? '红色表示底图未覆盖边缘，蓝色表示新增线条' : name)
+    }),
+  )
+$('alpha').oninput = () => {
+  compare = '叠加'
+  syncCompare()
+  paint()
+}
+function params() {
+  return Object.fromEntries(
+    [...$('params').querySelectorAll('input')].map((n) => [n.name, n.valueAsNumber]),
+  )
+}
+bind('rebuild', () => {
+  if (design.kind !== 'general' || confirm('已校准比例并核对尺寸？'))
+    return apply({ mode: 'parameters', params: params() })
 })
-bind('settings',async()=>{
- let c=await call('capabilities')
- $('providers').textContent='TokenPlus '+(c.tokenplus_ready?'已配置':'待配置')+' · MiMo '+(c.mimo_ready?'已配置':'待配置')+' · 自定义 '+(c.provider||'待配置')
- $('config').showModal();say('模型设置')
+bind('alternatives', async () => {
+  let r = await call('designs/alternatives', body())
+  $('options').replaceChildren()
+  for (let o of r.options)
+    button(
+      'options',
+      o.label,
+      execute(() => apply({ mode: 'parameters', params: { [r.parameter]: o.value } })),
+    )
+  say('点击方案保存新版本')
 })
-$('close').onclick=()=>$('config').close()
-$('account').onsubmit=e=>{e.preventDefault();execute(async()=>{let f=e.target;await call('settings',Object.fromEntries(new FormData(f)));f.reset();$('config').close();models.value='custom';models.onchange();say('已加密保存')})()}
+bind('verify', async () => {
+  let r = await call('drawings/verify', body())
+  report(r)
+  say(r.entities + ' 个实体 · ' + (r.issues.join('，') || '几何检查通过'))
+})
+bind('export', async () => {
+  let format = $('format').value.toLowerCase()
+  let r = await call('drawings/export', body({ format }))
+  let blob = await call('download/' + r.operation, null, true)
+  let a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'CAD-R' + r.revision + '.' + format
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  say('已生成 ' + a.download)
+})
+bind('settings', async () => {
+  let c = await call('capabilities')
+  $('providers').textContent =
+    'TokenPlus ' +
+    (c.tokenplus_ready ? '已配置' : '待配置') +
+    ' · MiMo ' +
+    (c.mimo_ready ? '已配置' : '待配置') +
+    ' · 自定义 ' +
+    (c.provider || '待配置')
+  $('config').showModal()
+  say('模型设置')
+})
+$('close').onclick = () => $('config').close()
+$('account').onsubmit = (e) => {
+  e.preventDefault()
+  execute(async () => {
+    let f = e.target
+    await call('settings', Object.fromEntries(new FormData(f)))
+    f.reset()
+    $('config').close()
+    models.value = 'custom'
+    models.onchange()
+    say('已加密保存')
+  })()
+}
