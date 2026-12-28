@@ -1,4 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
+<ItemGroup Condition="'$(Probe)'=='true'">
+<Compile Remove="Panel.cs" />
+<Compile Remove="../Api.cs" />
+<Compile Include="../../tests/NativeProbe.cs" Link="NativeProbe.cs" />
+</ItemGroup>
+<PropertyGroup Condition="'$(Probe)'=='true'"><DefineConstants>$(DefineConstants);CAD_AGENT_PROBE</DefineConstants></PropertyGroup>
 <PropertyGroup><UseWindowsForms>true</UseWindowsForms>
 <AcadDir Condition="'$(AcadDir)'==''">C:\Program Files\Autodesk\AutoCAD 2026</AcadDir>
 </PropertyGroup>

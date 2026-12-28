@@ -19,6 +19,9 @@ public class Board : FrameworkElement
     public readonly HashSet<string> Hidden = new();
     public readonly HashSet<int> Selected = new();
     public ImageSource? Scan;
+    public ImageSource? Difference;
+    public bool ShowDrawing = true;
+    JsonArray guides = new();
     public double[] Overlay = [];
     public double Alpha = .25;
     public bool Snap = true;
@@ -54,8 +57,10 @@ public class Board : FrameworkElement
     public void Reset(JsonNode d)
     {
         Items = d["design"]!["items"]!.AsArray();
-        dimensioned = d["design"]!["kind"]!.ToString() != "general";
-        Scan = null;
+        dimensioned = d["design"]!["kind"]!.ToString() is "plate" or "flange" or "rooms";
+        guides = d["check"]!["guides"]!.AsArray();
+        Scan = Difference = null;
+        ShowDrawing = true;
         Overlay = Values(d["design"]!["overlay"]!);
         var v = Values(d["check"]!["bounds"]!);
         frame = new Rect(new Point(v[0], v[1]), new Point(v[2], v[3]));
@@ -69,7 +74,7 @@ public class Board : FrameworkElement
     }
     public void Fit()
     {
-        zoom = Math.Max(.00001, Math.Min(ActualWidth / (frame.Width + 1e-5), ActualHeight / (frame.Height + 1e-5)) * .74);
+        zoom = Math.Max(.00001, Math.Min(ActualWidth / (frame.Width + 1e-5), ActualHeight / (frame.Height + 1e-5)) * (dimensioned ? .74 : .86));
         origin = new Point(ActualWidth / 2 - (frame.X + frame.Width / 2) * zoom, ActualHeight / 2 + (frame.Y + frame.Height / 2) * zoom);
         InvalidateVisual();
     }
@@ -79,6 +84,7 @@ public class Board : FrameworkElement
     static Point Polar(Point c, double r, double angle) => c + new Vector(Math.Cos(angle * Math.PI / 180) * r, Math.Sin(angle * Math.PI / 180) * r);
     IEnumerable<(int i, string k, string layer, double[] v)> Visible()
     {
+        if (!ShowDrawing) yield break;
         for (int i = 0; i < Items.Count; i++)
         {
             var e = Items[i]!; string layer = e["layer"]!.ToString();
@@ -210,6 +216,7 @@ public class Board : FrameworkElement
             }
             if (v.Count == 5 && action == "旋转")
                 for (int j = 3; j < 5; j++) v[j] = ((double)v[j]! + 90) % 360;
+            if (item["kind"]!.ToString()=="text" && action=="旋转") item["rotation"]=((double)item["rotation"]!+90)%360;
         }
         Edit?.Invoke(items);
     }
@@ -235,14 +242,19 @@ public class Board : FrameworkElement
         var palette = new Dictionary<string, Pen>();
         foreach (var (i, k, l, v) in Visible())
         {
-            var hex = Selected.Contains(i) ? "#FFBD66" : l switch { "安装孔" => "#62E7BE", "中孔" => "#69CFFF", "草绘" => "#E0ABFF", _ => "#E1ECF6" };
-            if (!palette.TryGetValue(hex, out var pen)) palette[hex] = pen = new Pen(Color(hex), 1.65);
+            var hex = Selected.Contains(i) ? "#FFBD66" : l switch { "拱轴" or "安装孔" => "#62E7BE", "图名" or "中孔" => "#69CFFF", "中心线" => "#57C6BA", "投影示意" or "辅助" => "#819CB8", "说明" => "#F5BC75", "草绘" => "#E0ABFF", _ => "#E1ECF6" };
+            if (!palette.TryGetValue(hex, out var pen)) palette[hex] = pen = new Pen(Color(hex), l is "中心线" or "投影示意" or "辅助" ? 1 : 1.65);
             var shift = Selected.Contains(i) && dragging ? cursor - down : new Vector();
             var p = Screen(new Point(v[0], v[1]) + shift);
             double r = v[2] * zoom;
             if (k == "line") g.DrawLine(pen, p, Screen(new Point(v[2], v[3]) + shift));
             else if (k == "circle") g.DrawEllipse(null, pen, p, r, r);
-            else if (k == "text") Label(Items[i]!["text"]!.ToString(), p - new Vector(0, r), r, pen.Brush);
+            else if (k == "text")
+            {
+                g.PushTransform(new RotateTransform(-(double)Items[i]!["rotation"]!, p.X,p.Y));
+                Label(Items[i]!["text"]!.ToString(), p - new Vector(0, r), r, pen.Brush);
+                g.Pop();
+            }
             else
             {
                 var arc = new StreamGeometry();
@@ -262,7 +274,20 @@ public class Board : FrameworkElement
             else if (Mode == "矩形") g.DrawRectangle(null, guide, new Rect(Screen(s), Screen(cursor)));
             else g.DrawLine(guide, Screen(s), Screen(cursor));
         }
-        if (dimensioned && !Hidden.Contains("标注") && !dragging)
+        if (Difference != null && Overlay.Length == 4)
+            g.DrawImage(Difference, new Rect(Screen(new(Overlay[0], Overlay[1]+Overlay[3])), new Size(Overlay[2]*zoom,Overlay[3]*zoom)));
+        if (ShowDrawing && !Hidden.Contains("标注") && !dragging)
+        {
+            var pen = new Pen(Color("#8FB5D8"),.85);
+            foreach(var entry in guides)
+            {
+                var v = Values(entry!["v"]!);
+                var p = Screen(new(v[0],v[1]));
+                if (v.Length == 4) g.DrawLine(pen,p,Screen(new(v[2],v[3])));
+                else Label(entry["text"]!.ToString(),p-new Vector(0,Math.Max(10,v[2]*zoom)),v[2]*zoom,pen.Brush);
+            }
+        }
+        if (ShowDrawing && dimensioned && !Hidden.Contains("标注") && !dragging)
         {
             var tint = Color("#95B4CB");
             var fine = new Pen(tint, .85);

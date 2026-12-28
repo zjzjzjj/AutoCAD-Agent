@@ -27,10 +27,11 @@ class Model(BaseModel):
 class Shape(Model):
     kind: Literal["line", "circle", "arc", "text"]
     v: list[float]
-    layer: Literal["轮廓", "安装孔", "中孔", "文字", "辅助", "墙体", "门窗", "草绘"] = (
-        "轮廓"
-    )
+    layer: str = Field("轮廓", min_length=1, max_length=64, pattern=r"^[\w .\-]+$")
     text: str = Field("", max_length=512)
+    rotation: float = Field(0, ge=-360, le=360)
+    uid: str = Field("", max_length=128)
+    view: str = Field("", max_length=64)
 
     @model_validator(mode="after")
     def bounds(self):
@@ -39,6 +40,12 @@ class Shape(Model):
             or max(map(abs, self.v)) > 1e8
         ):
             raise ValueError("坐标或数量异常")
+        if (
+            not self.layer.strip()
+            or self.layer.strip() != self.layer
+            or self.layer.lower() in {"defpoints", "0"}
+        ):
+            raise ValueError("图层名称无效")
         if self.kind == "line":
             if self.v[:2] == self.v[2:]:
                 raise ValueError("零长度线")
@@ -51,7 +58,15 @@ class Shape(Model):
         if self.kind == "line":
             return [(x, y), (r, tail[0])]
         if self.kind == "text":
-            return [(x, y), (x + len(self.text) * r, y + r)]
+            t = math.radians(self.rotation)
+            return [
+                (
+                    x + a * math.cos(t) - b * math.sin(t),
+                    y + a * math.sin(t) + b * math.cos(t),
+                )
+                for a in (0, len(self.text) * r)
+                for b in (0, r)
+            ]
         if self.kind == "arc":
             a, b = tail
             angles = [a, b] + [
@@ -71,8 +86,21 @@ def bounds(items):
     return [min(x), min(y), max(x), max(y)]
 
 
+class Dimension(Model):
+    v: list[float] = Field(min_length=6, max_length=6)
+    height: float = Field(gt=0)
+    view: str
+
+    @property
+    def value(self):
+        return math.dist(self.v[:2], self.v[2:4])
+
+
 class Design(Model):
-    kind: Literal["plate", "flange", "general", "rooms"] = "general"
+    kind: Literal["plate", "flange", "general", "rooms", "program"] = "general"
+    program: dict = {}
+    dimensions: list[Dimension] = []
+    usage: dict[str, int] = {}
     params: dict[str, float] = {}
     items: list[Shape] = Field(default_factory=list, max_length=25000)
     source: str = "本地"
@@ -214,6 +242,11 @@ def build(kind, params, source="用户输入", origins=None):
 
 
 def interpret(text, old=None):
+    from cad.intent import compose
+
+    drawing = compose(text, old)
+    if drawing is not None:
+        return drawing
     s = (
         re.sub(r"\s+", "", text.lower())
         .replace("毫米", "mm")
@@ -234,7 +267,20 @@ def interpret(text, old=None):
     elif "板" in s:
         kind = "plate"
     else:
-        kind = old.kind if old and old.kind != "general" else "plate"
+        if (
+            old
+            and old.kind in ("plate", "flange", "rooms")
+            and re.search("改|调整|增加|保持|设为", s)
+        ):
+            kind = old.kind
+        elif re.search("孔|圆角|边距", s) or re.fullmatch(
+            r"[\d长宽厚米厘米mcm.x×*，、,]+", s
+        ):
+            kind = "plate"
+        else:
+            raise ValueError(
+                "本地尚不能理解这个对象。请在模型设置中配置 API 并选择开放式设计，或描述基础几何组合。"
+            )
     reuse = old and old.kind == kind and not re.search("新建|重新绘制", s)
     p = old.params.copy() if reuse else {}
     origins = old.origins.copy() if reuse else {}

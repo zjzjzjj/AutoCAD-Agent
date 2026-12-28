@@ -11,15 +11,19 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, UploadFile, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import cloud
+from backend.tasks import install
 from cad.design import Design, Model, Shape, build, interpret
 from cad.output import WORK, checks, export
+from cad.program import rebuild
+from recognition.faithful import comparison, read_faithful
 from recognition.read import read
 
 DATA = Path(os.environ.get("CAD_AGENT_DATA", str(WORK / "local")))
@@ -80,6 +84,8 @@ class Task(Model):
     text: str = Field("", max_length=8000)
     source: str = ""
     page: int = Field(1, ge=1)
+    conversion: Literal["faithful", "engineering"] = "engineering"
+    budget: Literal["quick", "standard", "deep"] = "standard"
     mode: Literal[
         "text", "cloud", "vision", "edit", "parameters", "scale", "restore", "import"
     ] = "text"
@@ -166,8 +172,27 @@ def configure(a: cloud.Account):
 
 @api.get("/capabilities")
 def capabilities():
+    provider = ""
+    if (DATA / "account.bin").exists():
+        try:
+            provider = urlparse(cloud.load_account(DATA / "account.bin").url).hostname
+        except Exception:
+            pass
     return dict(
-        version="0.1",
+        version="0.2",
+        provider=provider,
+        planning=[
+            "line",
+            "rect",
+            "polyline",
+            "polygon",
+            "arc",
+            "arc3",
+            "text",
+            "circle",
+            "dim",
+        ],
+        budgets=cloud.BUDGET,
         formats=["pdf", "dxf", "png", "dwg"],
         configured=(DATA / "account.bin").exists(),
         autocad=Path(r"C:\Program Files\Autodesk\AutoCAD 2026\acad.exe").exists(),
@@ -197,15 +222,37 @@ def input_file(t):
 
 
 def image(t):
-    return DATA / f"{t.source}-{t.page}.png"
+    return (
+        DATA
+        / f"{t.source}-{t.page}{'-trace' if t.conversion == 'faithful' else ''}.png"
+    )
 
 
 @api.get("/image/{source}/{page}")
-def overlay(source: uuid.UUID, page: int):
-    return FileResponse(DATA / f"{source.hex}-{page}.png")
+def overlay(source: uuid.UUID, page: int, trace: bool = False):
+    return FileResponse(DATA / f"{source.hex}-{page}{'-trace' if trace else ''}.png")
+
+
+@api.get("/comparison/{project}/{revision}")
+def compare_image(project: str, revision: int):
+    d = Design.model_validate(present(project, revision)["design"])
+    if not d.overlay or "|" not in d.source:
+        raise ValueError("此版本没有底图")
+    source, no = d.source.split("|")[-1].strip().split("/")
+    t = Task(
+        project=project,
+        revision=revision,
+        source=source,
+        page=int(no),
+        conversion="faithful" if d.source.startswith("原样复刻") else "engineering",
+    )
+    input_file(t)
+    return Response(comparison(d, image(t)), media_type="image/png")
 
 
 def scaled(old, ratio):
+    if old.kind == "program":
+        raise ValueError("设计图已使用毫米，请直接修改设计参数")
     for item in old.items:
         item.v = [
             v * ratio if item.kind == "line" or i < 3 else v
@@ -220,17 +267,22 @@ def scaled(old, ratio):
     return Design.model_validate(old.model_dump())
 
 
-def propose(t, old):
+def propose(t, old, checkpoint=None):
     if t.mode == "restore":
         return Design.model_validate(present(t.project, t.restore)["design"])
     if t.mode == "import":
         with file_lock:
-            d = read(input_file(t), t.page, image(t))
+            reader = read_faithful if t.conversion == "faithful" else read
+            d = reader(input_file(t), t.page, image(t))
             d.source += f" | {t.source}/{t.page}"
             return d
     if t.mode == "scale":
         return scaled(old, t.ratio)
     if t.mode == "parameters":
+        if old.kind == "program":
+            return rebuild(
+                old, {k: v for k, v in t.params.items() if old.params.get(k) != v}
+            )
         if not old.items:
             raise ValueError("请先绘图或导入图纸")
         if old.kind == "general":
@@ -261,10 +313,15 @@ def propose(t, old):
             if not image(t).exists():
                 raise ValueError("请先执行本地识别")
         return cloud.propose(
-            DATA / "account.bin", t.text, old, image(t) if t.mode == "vision" else None
+            DATA / "account.bin",
+            t.text,
+            old,
+            image(t) if t.mode == "vision" else None,
+            t.budget,
+            checkpoint,
         )
     d = interpret(t.text, old)
-    if old.reference and old.kind == d.kind and old.kind != "rooms":
+    if old.reference and old.kind == d.kind and old.kind not in ("rooms", "program"):
         d.reference = True
         d.review = old.review
         d.overlay = old.overlay
@@ -376,6 +433,11 @@ def run(t, action):
                 d = propose(t, old)
                 desc = t.text or t.mode
             with lock:
+                if sql(
+                    "SELECT 1 FROM tasks2 WHERE project=? AND state='writing'",
+                    t.project,
+                ):
+                    raise HTTPException(409, "请先核实 AutoCAD 写入结果")
                 if present(t.project)["revision"] != t.revision:
                     raise HTTPException(409, "项目已被修改")
                 sql(
@@ -432,6 +494,14 @@ async def events(ws: WebSocket):
 
 
 app.include_router(api)
+
+
+class Submission(Task):
+    session: str
+    conversion: Literal["faithful", "engineering"] = "faithful"
+
+
+install(app, Submission, DB, sql, lock, present, propose, TOKEN)
 if __name__ == "__main__":
     import uvicorn
     import win32crypt

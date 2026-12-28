@@ -22,7 +22,9 @@ public class Studio : Window
     readonly StackPanel layers = new(), parameters = new(), history = new();
     readonly ComboBox projects = new() { Height = 32 }, engine = new() { Height = 32 }, format = new() { Width = 76, Height = 30 };
     readonly TextBox page = new() { Text = "1", Width = 34, Padding = new Thickness(4) };
-    readonly CheckBox cloud = new() { Content = "授权此项目发送文字及参数至云端", Margin = new Thickness(0, 10, 0, 8) };
+    readonly ComboBox conversion = new() { Width = 110, Height=30 }, budget = new() { Height=28 };
+    readonly Slider alpha = new() { Value=.25, Maximum=1, Minimum=0 };
+    readonly CheckBox cloud = new() { Content = "授权发送文字、参数和绘图步骤", Margin = new Thickness(0, 10, 0, 8) };
     readonly Stack<int> undo = new(), redo = new();
     readonly Dictionary<string, TextBox> fields = new();
     readonly Dictionary<string, string> names = new()
@@ -44,7 +46,7 @@ public class Studio : Window
     string kind = "";
     string[] ids = [];
     JsonNode? current;
-    const string sample = "钢板长500，宽300，圆角R20，安装孔直径20，孔中心边距40，中央开直径100的孔";
+    const string sample = "帮我生成一个长20m、宽5m的拱桥";
     static Brush Ink => Board.Color("#172E43");
     static TextBlock Label(string t, double size = 13, bool bold = false) => new()
     {
@@ -81,7 +83,17 @@ public class Studio : Window
         if (busy) return;
         busy = true; IsEnabled = false; status.Text = "处理中…";
         try { await work(); }
-        catch (Exception ex) { status.Text = "未完成 · " + ex.Message; MessageBox.Show(this, ex.Message, "CAD Agent"); }
+        catch (Exception ex)
+        {
+            if (Environment.GetEnvironmentVariable("CAD_AGENT_SMOKE")=="1")
+            {
+                File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("CAD_AGENT_WORK")!,"smoke-error.txt"),ex.Message);
+                Application.Current.Shutdown(1);
+                return;
+            }
+            status.Text = "未完成 · " + ex.Message;
+            MessageBox.Show(this, ex.Message, "CAD Agent");
+        }
         finally { busy = false; IsEnabled = true; }
     }
     Button Run(string text, Func<Task> task, bool accent = false) => Btn(text, () => Execute(task), accent);
@@ -89,13 +101,25 @@ public class Studio : Window
     {
         Title = "CAD Agent   /   二维设计工作台"; Width = 1440; Height = 900; MinWidth = 1120; MinHeight = 690;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        AllowDrop=true;
+        Drop+=(_,e)=>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length==1 && pid.Length>0)
+                Execute(()=>ImportPath(files[0]));
+        };
+        prompt.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key==System.Windows.Input.Key.Enter && System.Windows.Input.Keyboard.Modifiers==System.Windows.Input.ModifierKeys.Control)
+            {e.Handled=true;Execute(Generate);}
+        };
         Background = Board.Color("#F5F8FB"); FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13; Foreground = Ink;
         var shell = new DockPanel { Background = Background }; Content = shell;
         void Attach(UIElement item, Dock where) { DockPanel.SetDock(item, where); shell.Children.Add(item); }
         var top = new DockPanel { Background = Brushes.White, Height = 60, LastChildFill = false };
         var logo = Label("◈   CAD Agent", 21, true); logo.Margin = new Thickness(18, 0, 30, 0); logo.Foreground = Board.Color("#08786F");
         var tools = Row();
-        Put(tools, logo, Run("新建", Create), Run("导入图纸", Import, true), Label("  页 "), page,
+        conversion.ItemsSource = new[] {"原样复刻","工程重建"}; conversion.SelectedIndex = 0;
+        Put(tools, logo, Run("新建", Create), conversion, Run("导入 PDF / 图片", Import, true), Label("  页 "), page,
             Run("撤销", () => Traverse(undo, redo)), Run("重做", () => Traverse(redo, undo)), Btn("适合窗口", board.Fit));
         format.ItemsSource = new[] { "DXF", "DWG", "PDF", "PNG" }; format.SelectedIndex = 0;
         var output = Row(); output.Margin = new Thickness(0, 0, 14, 0);
@@ -106,24 +130,28 @@ public class Studio : Window
         var left = new StackPanel { Margin = new Thickness(14, 0, 14, 14) };
         var buttons = Row(); Put(buttons, Run("打开项目", Open), Run("刷新", async () => { await Refresh(); status.Text = "项目列表已更新"; }));
         Put(left, Heading("本机项目"), projects, buttons, Heading("图层"), layers, Heading("参考底图"));
-        var alpha = new Slider { Value = .25, Maximum = 1, Minimum = 0 };
         alpha.ValueChanged += (_, _) => { board.Alpha = alpha.Value; board.InvalidateVisual(); };
-        Put(left, alpha, Heading("历史版本"), history);
+        var views = new WrapPanel();
+        foreach(var title in new[]{"原图","线稿","叠加","差异"}) views.Children.Add(Run(title,()=>CompareSource(title)));
+        Put(left, views,alpha, Heading("历史版本"), history);
         Attach(new ScrollViewer { Content = left, Width = 206, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Dock.Left);
         var right = new StackPanel { Margin = new Thickness(15, 0, 15, 18) };
-        engine.ItemsSource = new[] { "本地参数解析", "云端文字设计", "云端视觉识别" }; engine.SelectedIndex = 0;
+        engine.ItemsSource = new[] { "本地绘图 · 无需密钥", "开放式设计 · 云端", "图片理解 · 云端" }; engine.SelectedIndex = 0;
+        budget.ItemsSource=new[]{"快速 · 最多 2 次请求","标准 · 最多 5 次请求","深度 · 最多 10 次请求"}; budget.SelectedIndex=1;
+        cloud.Visibility=budget.Visibility=Visibility.Collapsed;
+        engine.SelectionChanged+=(_,_)=>cloud.Visibility=budget.Visibility=engine.SelectedIndex>0? Visibility.Visible : Visibility.Collapsed;
         var examples = Row();
-        Put(examples, Btn("带孔板", () => prompt.Text = sample), Btn("法兰", () => prompt.Text = "法兰 外径200 内径100 分度圆直径160 孔数8 安装孔直径18"),
-            Btn("实验室", () => prompt.Text = "长12米宽8米的四房实验室"));
+        Put(examples, Btn("拱桥", () => prompt.Text = sample), Btn("抬高拱顶", () => prompt.Text = "把拱顶提高1m，桥面宽度保持不变"),
+            Btn("阵列", () => prompt.Text = "画外径120的正六边形，分布圆直径80，6个孔，孔径8"), Btn("钢板",()=>prompt.Text="钢板长500宽300圆角R20安装孔直径20边距40中孔直径100"));
         var actions = Row(); Put(actions, Run("生成 / 修改", Generate, true), Run("孔位比选", Compare), Run("校核", async () => {
             var c = await Call("verify");
             var issues = c["issues"]!.AsArray().Select(x => x!.ToString());
             status.Text = $"已检查 {c["entities"]} 个图元   ·   " + (issues.Any() ? string.Join("，", issues) : "未发现重复图元。未做工程安全校核。");
         }), Btn("清空", prompt.Clear));
-        Put(right, Heading("设计助手"), engine, cloud, examples, prompt, actions, Heading("当前图纸"), summary, hint, Heading("设计参数"), parameters,
+        Put(right, Heading("描述要画的图或要改的尺寸"),engine,budget,cloud,prompt,examples,actions, Heading("图元实测"), summary,hint, Heading("设计参数"), parameters,
             Run("确认参数并重建", Confirm, true));
         hint.Foreground = Board.Color("#955010"); hint.Margin = new Thickness(0, 6, 0, 0);
-        Attach(new ScrollViewer { Content = right, Width = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Dock.Right);
+        Attach(new ScrollViewer { Content = right, Width = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Dock.Right);
         var center = new DockPanel();
         var bar = new WrapPanel { Margin = new Thickness(0, 7, 0, 7) };
         foreach (string mode in new[] { "选择", "直线", "矩形", "圆", "测量", "校准" }) bar.Children.Add(Btn(mode, () => board.SetMode(mode)));
@@ -148,22 +176,35 @@ public class Studio : Window
         Loaded += (_, _) => Execute(async () =>
         {
             await Refresh();
-            if (ids.Length == 0)
+            if (ids.Length == 0 || projects.Items.Cast<string>().All(name=>name=="带孔板示例"))
             {
-                var p = await api.Call("projects", new { name = "带孔板示例" });
+                var p = await api.Call("projects", new { name = "拱桥 · 设计示例" });
                 pid = p["project"]!.ToString(); rev = 0;
-                await Update(await Call("generate", new() { ["text"] = sample }), false);
+                await Update(await Submit(new() { ["text"] = sample }), false);
                 await Refresh();
             }
             else await Open();
+            prompt.Text = kind=="program" && fields.ContainsKey("rise") ? "把拱顶提高 1 m，桥面宽度保持不变" : "";
             if (Environment.GetEnvironmentVariable("CAD_AGENT_SMOKE") == "1")
             {
+                var input=Environment.GetEnvironmentVariable("CAD_AGENT_SMOKE_INPUT");
+                if(!string.IsNullOrEmpty(input))
+                {
+                    await Generate();
+                    if(fields["rise"].Text!="3400")throw new InvalidOperationException("拱顶调整没有生效");
+                    await Traverse(undo,redo);
+                    if(fields["rise"].Text!="2400")throw new InvalidOperationException("撤销没有恢复原图");
+                    await ImportPath(input);
+                    await CompareSource("差异");
+                    if(board.Items.Count==0 || board.Difference==null)throw new InvalidOperationException("未生成图元或差异图");
+                    await CompareSource("线稿");
+                }
                 IsEnabled = true;
                 await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 var bitmap = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render((Visual)Content);
                 var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using var stream = File.Create(Path.Combine(Environment.GetEnvironmentVariable("CAD_AGENT_WORK")!, "studio.png"));
+                using var stream = File.Create(Path.Combine(Environment.GetEnvironmentVariable("CAD_AGENT_WORK")!, string.IsNullOrEmpty(input)?"studio.png":"trace.png"));
                 encoder.Save(stream); Close();
             }
         });
@@ -214,6 +255,37 @@ public class Studio : Window
         args ??= new(); args["project"] = pid; args["revision"] = rev;
         return await api.Call("drawings/" + action, args);
     }
+    async Task<JsonNode> Submit(JsonObject request)
+    {
+        request["project"]=pid; request["revision"]=rev;
+        request["budget"]=new[]{"quick","standard","deep"}[budget.SelectedIndex];
+        request["conversion"]=conversion.SelectedIndex==0?"faithful":"engineering";
+        var draft = await api.Plan(request,pid,false, message=>status.Text=message);
+        if(request["mode"]?.ToString()=="import" && conversion.SelectedIndex==1)
+        {
+            board.Reset(draft);
+            if(MessageBox.Show(this,"请检查重建预览。自动校正可能改变轮廓或孔位，保存为新版本？","工程重建",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)
+            {
+                await api.Decide(draft,"cancel");
+                return await api.Call("projects/"+pid);
+            }
+        }
+        return await api.Decide(draft,"confirm");
+    }
+    static BitmapImage Bitmap(byte[] data)
+    {
+        var bmp = new BitmapImage();
+        using var stream = new MemoryStream(data);
+        bmp.BeginInit(); bmp.StreamSource=stream; bmp.CacheOption=BitmapCacheOption.OnLoad; bmp.EndInit(); bmp.Freeze(); return bmp;
+    }
+    async Task CompareSource(string title)
+    {
+        if(board.Scan==null){status.Text="请先导入 PDF 或图片";return;}
+        board.Difference=title=="差异"? Bitmap(await api.Image("../comparison/"+pid+"/"+rev)):null;
+        alpha.Value=title switch {"原图"=>1,"线稿"=>0,"差异"=>.1,_=>.35};
+        board.ShowDrawing=title!="原图"; board.InvalidateVisual();
+        status.Text=title=="差异"?"红色为原图未覆盖边缘或文字，蓝色为新增线。比较容差 2 像素。":title;
+    }
     async Task Update(JsonNode row, bool? record = true)
     {
         if (record == true) { undo.Push(rev); redo.Clear(); }
@@ -233,7 +305,7 @@ public class Studio : Window
         parameters.Children.Clear(); fields.Clear();
         foreach (var kv in d["params"]!.AsObject())
         {
-            var label = Label(names.GetValueOrDefault(kv.Key, kv.Key)); label.Width = 112;
+            var label = Label((d["program"]?["labels"]?[kv.Key]?.ToString()??names.GetValueOrDefault(kv.Key, kv.Key))+(d["origins"]?[kv.Key]?.ToString()=="设计假设"?" · 假设":"")); label.Width = 134;
             var box = new TextBox { Text = ((double)kv.Value!).ToString("0.######"), Width = 120, Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2) };
             fields[kv.Key] = box; var line = Row(); Put(line, label, box); parameters.Children.Add(line);
         }
@@ -241,15 +313,15 @@ public class Studio : Window
         if (src.Length > 1 && board.Overlay.Length == 4)
         {
             string file = src[1].Trim(); source = file.Split('/')[0]; page.Text = file.Split('/')[1];
-            var bmp = new BitmapImage();
-            using var stream = new MemoryStream(await api.Image(file));
-            bmp.BeginInit(); bmp.StreamSource = stream; bmp.CacheOption = BitmapCacheOption.OnLoad; bmp.EndInit(); bmp.Freeze();
-            board.Scan = bmp; board.InvalidateVisual();
+            bool trace=src[0].StartsWith("原样复刻");
+            conversion.SelectedIndex=trace?0:1;
+            board.Scan = Bitmap(await api.Image(file+(trace?"?trace=true":""))); board.InvalidateVisual();
         }
-        else if (kind != "general") source = "";
+        else source = "";
         projectName.Text = src[0] + "     /     " + board.Items.Count + " 个图元";
-        version.Text = "      R" + rev + "     ·     " + (reference ? "参考图" : "mm");
+        version.Text = "      R" + rev + "     ·     " + (kind=="program"?"概念图 · mm":reference ? "参考图" : "mm");
         summary.Text = string.Join("\n", d["stats"]!.AsObject().Select(kv => kv.Key + "   " + kv.Value));
+        if(d["usage"]?["calls"]!=null)summary.Text+=$"\n模型请求 {d["usage"]!["calls"]} 次 · 输入 {d["usage"]!["input_tokens"]} / 输出 {d["usage"]!["output_tokens"]}";
         hint.Text = string.Join("\n", row["check"]!["issues"]!.AsArray().Select(n => n!.ToString()));
         history.Children.Clear();
         foreach (var r in (await api.Call("projects/" + pid + "/history")).AsArray().Take(24))
@@ -292,11 +364,15 @@ public class Studio : Window
         if (mode != "text")
         {
             if (cloud.IsChecked != true) throw new InvalidOperationException("请先授权本项目使用云端模型");
-            if (mode == "vision" && (string.IsNullOrEmpty(source) || MessageBox.Show(this, "将发送最近导入的当前页图片、输入文字和现有参数。继续？", "云端视觉", MessageBoxButton.OKCancel) != MessageBoxResult.OK)) { status.Text = "请先导入图纸并确认发送"; return; }
+            if (mode=="vision" && string.IsNullOrEmpty(source)) throw new InvalidOperationException("请先导入图纸");
+            var provider=(await api.Call("capabilities"))["provider"]?.ToString();
+            if(string.IsNullOrEmpty(provider))throw new InvalidOperationException("请先在「模型设置」中配置 API");
+            var attachment=mode=="vision"?$"及第 {PageNo()} 页整张预览图":"";
+            if(MessageBox.Show(this,$"将向 {provider} 发送当前设计参数、绘图步骤{attachment}和本轮文字。\n{prompt.Text}\n继续？","确认云端传输",MessageBoxButton.OKCancel)!=MessageBoxResult.OK){status.Text="已取消";return;}
             await api.Call("projects/" + pid + "/consent", new { consent = true });
         }
         var args = new JsonObject { ["mode"] = mode, ["text"] = prompt.Text, ["source"] = source, ["page"] = PageNo() };
-        try { await Update(await Call("generate", args)); prompt.Clear(); }
+        try { await Update(await Submit(args)); prompt.Clear(); }
         finally {
             if(mode!="text") await api.Call("projects/" + pid + "/consent", new { consent = false });
         }
@@ -306,14 +382,19 @@ public class Studio : Window
     {
         var dialog = new OpenFileDialog { Filter = "图纸与图片|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff" };
         if (dialog.ShowDialog() != true) { status.Text = "已取消"; return; }
+        await ImportPath(dialog.FileName);
+    }
+    async Task ImportPath(string path)
+    {
         using var form = new MultipartFormDataContent();
-        form.Add(new StreamContent(File.OpenRead(dialog.FileName)), "file", "input" + Path.GetExtension(dialog.FileName));
-        source = (await api.Call("imports?project=" + pid, form))["source"]!.ToString();
-        await Update(await Call("reconstruct", new() { ["source"] = source, ["page"] = PageNo() }));
+        form.Add(new StreamContent(File.OpenRead(path)), "file", "input" + Path.GetExtension(path));
+        string fileId = (await api.Call("imports?project=" + pid, form))["source"]!.ToString();
+        await Update(await Submit(new() { ["mode"]="import",["source"] = fileId, ["page"] = PageNo() }));
+        prompt.Clear();
     }
     async Task Confirm()
     {
-        if (reference && MessageBox.Show(this, "确认已校准比例并逐项核对尺寸？", "确认尺寸", MessageBoxButton.OKCancel) != MessageBoxResult.OK) { status.Text = "已取消"; return; }
+        if (reference && kind!="program" && MessageBox.Show(this, "确认已校准比例并逐项核对尺寸？", "确认尺寸", MessageBoxButton.OKCancel) != MessageBoxResult.OK) { status.Text = "已取消"; return; }
         var p = new JsonObject();
         foreach (var pair in fields) p[pair.Key] = double.Parse(pair.Value.Text);
         await Update(await Call("apply", new() { ["mode"] = "parameters", ["params"] = p }));

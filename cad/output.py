@@ -1,17 +1,18 @@
 """Adapters for the pinned U-C4N backend and Puran's isolated plot checker."""
 
 import asyncio
-import shutil
-import tempfile
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from math import isclose
 from pathlib import Path
 
 import ezdxf
 
 from cad.design import bounds
+from cad.program import guides, measure
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = Path(os.environ.get("CAD_AGENT_WORK", r"E:\codex work\CAD-Agent"))
@@ -24,6 +25,7 @@ from backends.ezdxf_backend import EzdxfBackend
 
 def checks(d):
     issues = list(d.review)
+    display = list(guides(d))
     seen = set()
     for s in d.items:
         v = tuple(round(c, 5) for c in s.v)
@@ -39,8 +41,9 @@ def checks(d):
         status="review" if issues or d.reference else "pass",
         issues=list(dict.fromkeys(issues)),
         entities=len(d.items),
-        bounds=bounds(d.items),
-        stats=d.stats,
+        bounds=bounds(d.items + display),
+        guides=[s.model_dump() for s in display],
+        stats=measure(d) if d.kind == "program" else d.stats,
     )
 
 
@@ -51,6 +54,28 @@ def annotations(doc, d):
     size = max(X - x, Y - y, 1)
     a = size / 13
     doc.styles.get("Standard").dxf.font = "simhei.ttf"
+    for dim in d.dimensions:
+        from math import atan2, degrees
+
+        u, v, U, V, c, e = dim.v
+        h = dim.height
+        m.add_linear_dim(
+            base=(c, e),
+            p1=(u, v),
+            p2=(U, V),
+            angle=degrees(atan2(V - v, U - u)),
+            override={
+                "dimtxt": h,
+                "dimasz": h * 0.65,
+                "dimexo": h * 0.2,
+                "dimexe": h * 0.4,
+                "dimgap": h * 0.32,
+                "dimdec": 3,
+                "dimzin": 8,
+                "dimtad": 1,
+            },
+            dxfattribs={"layer": "标注"},
+        ).render()
     if d.kind in ("plate", "flange", "rooms"):
         attrs = {"layer": "标注"}
         ov = {
@@ -101,7 +126,7 @@ def annotations(doc, d):
             ],
             dxfattribs={"height": a * 0.31, "layer": "文字"},
         ).set_placement((x, Y + a * 1.35))
-    if d.reference:
+    if d.reference and d.kind != "program":
         m.add_text(
             "参考图 / 尺寸待核", dxfattribs={"height": a * 0.3, "layer": "待确认"}
         ).set_placement((x, y - a * 2))
@@ -147,7 +172,17 @@ def read_dxf(path, d):
                 v.extend((a.start_angle, a.end_angle))
         data.append((t, a.layer, v))
     verify_geometry(d, data)
-    return len(doc.modelspace().query("DIMENSION"))
+    dims = list(doc.modelspace().query("DIMENSION"))
+    if d.dimensions and (
+        len(dims) != len(d.dimensions)
+        or any(
+            not isclose(abs(e.get_measurement()), dim.value, abs_tol=0.001, rel_tol=0)
+            or e.dxf.text not in ("", "<>")
+            for e, dim in zip(dims, d.dimensions)
+        )
+    ):
+        raise ValueError("标注实测值与设计不一致")
+    return len(dims)
 
 
 async def write_dxf(path, d):
@@ -179,10 +214,18 @@ async def write_dxf(path, d):
             "arc": b.entity_create_arc,
         }
         for s in d.items:
+            if s.layer not in doc.layers:
+                doc.layers.add(
+                    s.layer,
+                    color={"拱轴": 3, "中心线": 4, "投影示意": 8, "图名": 5}.get(
+                        s.layer, 7
+                    ),
+                )
             if s.kind == "text":
                 x, y, h = s.v
                 doc.modelspace().add_text(
-                    s.text, dxfattribs={"height": h, "layer": s.layer}
+                    s.text,
+                    dxfattribs={"height": h, "layer": s.layer, "rotation": s.rotation},
                 ).set_placement((x, y))
             else:
                 await ops[s.kind](*s.v, layer=s.layer)
@@ -245,40 +288,72 @@ def render(path, d):
     from cad.design import LABELS
 
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
-    x, y, X, Y = bounds(d.items)
+    display = d.items + list(guides(d))
+    x, y, X, Y = bounds(display)
     w, h = X - x, Y - y
     k = min(72 / 25.4, 3500 / max(w, h, 1))
     W, H = max(w * k + 140, 580), max(h * k + 200, 400)
     c = Canvas(str(path), pagesize=(W, H))
     c.setTitle("CAD Agent | 2D")
-    c.setFont("STSong-Light", 15)
+    program = d.kind == "program"
+    header = max(15, W / 93) if program else 15
+    c.setFont("STSong-Light", header)
     c.drawString(
         35,
-        H - 34,
+        H - header - 19,
         {
             "plate": "矩形钢板",
             "flange": "法兰端视图",
             "general": "通用图形",
+            "program": d.program.get("title", "概念设计"),
             "rooms": "空间布局",
         }[d.kind]
-        + ("   /   参考图，尺寸待核" if d.reference else "   /   mm"),
+        + (
+            "   /   概念图     单位 mm"
+            if program
+            else "   /   参考图，尺寸待核"
+            if d.reference
+            else "   /   mm"
+        ),
     )
-    c.setFont("STSong-Light", 10)
+    c.setFont("STSong-Light", header * 2 / 3)
     c.drawString(
-        35, 22, "     ".join(f"{LABELS[key]} {val:g}" for key, val in d.params.items())
+        35,
+        22,
+        "     ".join(
+            f"{d.program.get('labels', {}).get(key, LABELS.get(key, key))} {val:g}"
+            + ("（假设）" if d.origins.get(key) == "设计假设" else "")
+            for key, val in d.params.items()
+        ),
     )
     c.translate((W - k * w) / 2 - k * x, (H - k * h) / 2 - k * y)
     c.scale(k, k)
     c.setLineWidth(1 / k)
-    for s in d.items:
+    for s in display:
         a, b, r, *tail = s.v
+        if d.kind == "program":
+            color = {
+                "拱轴": "#08786F",
+                "辅助": "#738491",
+                "投影示意": "#667988",
+                "中心线": "#389B97",
+                "标注": "#346AA3",
+                "说明": "#855020",
+            }.get(s.layer, "#142F41")
+            c.setStrokeColor(color)
+            c.setFillColor(color)
+            c.setLineWidth({"拱轴": 5, "桥面": 4, "支承": 3}.get(s.layer, 1.7) / k)
         if s.kind == "circle":
             c.circle(a, b, r)
         elif s.kind == "line":
             c.line(*s.v)
         elif s.kind == "text":
             c.setFont("STSong-Light", r)
-            c.drawString(a, b, s.text)
+            c.saveState()
+            c.translate(a, b)
+            c.rotate(s.rotation)
+            c.drawString(0, 0, s.text)
+            c.restoreState()
         else:
             c.arc(a - r, b - r, a + r, b + r, tail[0], (tail[1] - tail[0]) % 360)
     if d.kind in ("plate", "rooms", "flange"):
@@ -324,32 +399,43 @@ def core_dwg(path, source, design, expected_dims):
     if not exe.is_file():
         raise ValueError("未找到 AutoCAD 2026 Core Console，可先导出 DXF")
     with tempfile.TemporaryDirectory(dir=WORK, prefix="dwg-") as directory:
-        folder=Path(directory)
-        def convert(start,end,commands):
-            script=folder/"convert.scr"
-            script.write_text(commands+"_.QUIT\n_Y\n", encoding="ascii")
+        folder = Path(directory)
+
+        def convert(start, end, commands):
+            script = folder / "convert.scr"
+            script.write_text(commands + "_.QUIT\n_Y\n", encoding="ascii")
             try:
-                result=subprocess.run([exe,"/i",start,"/s",script],cwd=folder,
-                    stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                    creationflags=0x08000000,timeout=100)
+                result = subprocess.run(
+                    [exe, "/i", start, "/s", script],
+                    cwd=folder,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    creationflags=0x08000000,
+                    timeout=100,
+                )
             except subprocess.TimeoutExpired:
                 raise ValueError("AutoCAD 独立出图超时，本次结果未交付") from None
             if result.returncode or not end.is_file():
-                raise ValueError(f"AutoCAD 未生成 {end.suffix}，请核对安装和授权（{result.returncode}）")
-        start=folder/"input.dxf"
-        result=folder/"input.dwg"
-        check=folder/"check.dwg"
-        back=folder/"check.dxf"
-        shutil.copyfile(source,start)
-        convert(start,result,"_.SAVEAS\n_2018\n\n")
+                raise ValueError(
+                    f"AutoCAD 未生成 {end.suffix}，请核对安装和授权（{result.returncode}）"
+                )
+
+        start = folder / "input.dxf"
+        result = folder / "input.dwg"
+        check = folder / "check.dwg"
+        back = folder / "check.dxf"
+        shutil.copyfile(source, start)
+        convert(start, result, "_.SAVEAS\n_2018\n\n")
         with result.open("rb") as f:
-            if f.read(6)!=b"AC1032":raise ValueError("DWG 格式异常")
-        shutil.copyfile(result,check)
-        convert(check,back,"_.DXFOUT\n\n16\n")
-        if read_dxf(back,design)!=expected_dims:
+            if f.read(6) != b"AC1032":
+                raise ValueError("DWG 格式异常")
+        shutil.copyfile(result, check)
+        convert(check, back, "_.DXFOUT\n\n16\n")
+        if read_dxf(back, design) != expected_dims:
             raise ValueError("DWG 尺寸标注回读不一致")
         with result.open("rb") as src, path.open("xb") as dst:
-            shutil.copyfileobj(src,dst)
+            shutil.copyfileobj(src, dst)
 
 
 def export(path, d):
@@ -358,6 +444,21 @@ def export(path, d):
     if path.exists():
         raise ValueError("目标文件已存在")
     path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WORK, prefix="draw-") as folder:
+        target = Path(folder) / ("drawing" + path.suffix)
+        result = _generate(target, d)
+        with target.open("rb") as src, path.open("xb") as dst:
+            try:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+            except OSError:
+                dst.close()
+                path.unlink(missing_ok=True)
+                raise
+        return result
+
+
+def _generate(path, d):
     if path.suffix in (".dxf", ".dwg"):
         temp = path.with_suffix(".working.dxf")
         dims = asyncio.run(write_dxf(temp, d))
@@ -366,7 +467,7 @@ def export(path, d):
             if os.environ.get("CAD_AGENT_DWG_ENGINE") == "com":
                 asyncio.run(dwg(tmp, d, temp))
             else:
-                core_dwg(tmp,temp,d,dims)
+                core_dwg(tmp, temp, d, dims)
             temp = tmp
         temp.rename(path)
         return dims
