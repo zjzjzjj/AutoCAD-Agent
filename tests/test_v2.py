@@ -284,8 +284,9 @@ def test_web_session_and_request_limits():
     with TestClient(service.app, base_url=origin) as browser:
         page = browser.get("/")
         assert page.status_code == 200
-        for count in cloud.BUDGET.values():
-            assert f"最多 {count} 次" in page.text
+        for name in ("快速草图", "完整工程图", "深度设计", "Token 预算"):
+            assert name in page.text
+        assert "最多 5 次" not in page.text
         assert browser.get("/session").status_code == 403
         headers = {"X-Cad-Client": "web"}
         assert (

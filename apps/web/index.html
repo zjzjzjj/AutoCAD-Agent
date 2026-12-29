@@ -36,13 +36,17 @@
       <button id="settings" class="subtle" title="模型设置" aria-label="模型设置">
         <i data-icon="settings"></i><span>模型设置</span>
       </button>
+      <button id="openNative" class="primary">在 CAD 中查看</button>
+      <button id="openFolder" class="icon" title="打开文件夹" aria-label="打开文件夹">
+        <i data-icon="folder"></i>
+      </button>
       <div class="exports">
         <select id="format" aria-label="导出格式">
           <option>DWG</option>
           <option>DXF</option>
           <option>PDF</option>
           <option>PNG</option></select
-        ><button id="export" class="primary"><i data-icon="download"></i>导出<span>图纸</span></button>
+        ><button id="export"><i data-icon="download"></i>下载</button>
       </div>
     </header>
     <main>
@@ -68,6 +72,16 @@
             <input type="range" id="alpha" min="0" max="100" value="30" aria-label="底图不透明度" />
           </div>
         </div>
+        <div class="block papers">
+          <h2>
+            图纸布局<span class="space"></span
+            ><button id="projectSettings" class="icon" title="保存目录与设计单位">
+              <i data-icon="settings"></i>
+            </button>
+          </h2>
+          <select id="layouts" aria-label="预览模式"></select
+          ><button id="publish" hidden>用 AutoCAD 生成此版本</button>
+        </div>
         <div class="block stack">
           <h2>
             <i data-icon="layers"></i>图层<span id="layerCount" class="count"></span
@@ -88,6 +102,7 @@
       </aside>
       <section id="stage" aria-label="绘图工作区">
         <canvas aria-label="CAD 图纸"></canvas>
+        <div id="paper" hidden><img alt="AutoCAD 布局打印预览" id="print" /></div>
         <nav id="tools" class="float" aria-label="绘图工具">
           <button id="undo" title="撤销 · Ctrl Z" aria-label="撤销"><i data-icon="undo"></i></button>
           <button id="redo" title="重做 · Ctrl Y" aria-label="重做"><i data-icon="redo"></i></button>
@@ -144,18 +159,18 @@
                 <option value="custom">自定义模型</option>
               </select>
             </div>
+            <div class="row quality">
+              <select id="budget" aria-label="绘图精细度">
+                <option value="quick">快速草图</option>
+                <option value="standard" selected>完整工程图</option>
+                <option value="deep">深度设计</option>
+              </select>
+              <label><input type="checkbox" id="vision" />发送当前页</label>
+            </div>
             <div id="remote" hidden>
-              <div class="row">
-                <select
-                  id="budget"
-                  aria-label="单次任务请求上限"
-                  title="包含校核后的修正请求，成功即停止。模型重复返回无效方案会提前停止。"
-                >
-                  <option value="quick">快速 · 最多 2 次</option>
-                  <option selected value="standard">标准 · 最多 5 次</option>
-                  <option value="deep">深度 · 最多 10 次</option></select
-                ><label><input type="checkbox" id="vision" />发送当前页</label>
-              </div>
+              <label
+                >Token 预算<input id="tokenCap" type="number" placeholder="不限" min="0" step="1"
+              /></label>
             </div>
             <div class="compose">
               <textarea
@@ -165,10 +180,17 @@
               ></textarea>
               <div class="row">
                 <kbd>Ctrl + Enter</kbd
-                ><button id="generate" class="primary"><i data-icon="send"></i>生成图纸</button>
+                ><button id="generate" class="primary"><i data-icon="send"></i>开始绘制</button>
               </div>
             </div>
             <div id="examples"><span>试一试</span></div>
+          </div>
+          <div id="progress" hidden>
+            <b id="phase"></b><progress id="meter"></progress><span id="spend"></span>
+            <details>
+              <summary>执行记录</summary>
+              <div id="log"></div>
+            </details>
           </div>
           <div class="row" id="controls" hidden>
             <button id="pause">暂停</button><button id="cancel">取消</button>
@@ -203,6 +225,26 @@
         <i data-icon="snap"></i>捕捉
       </button>
     </footer>
+    <dialog id="review">
+      <form method="dialog">
+        <h2>核对原图范围与比例</h2>
+        <canvas id="crop" width="800" height="460"></canvas>
+        <p>拖动选择保留范围，只保留完全位于范围内的图元。双击清除选择。</p>
+        <label><input type="checkbox" id="framed" /> 保留已有图框，不加新模板</label>
+        <label id="ratioLabel"
+          >每个原图坐标单位对应毫米数<input
+            id="ratio"
+            type="number"
+            min="0.000001"
+            step="any"
+            placeholder="未校准时留空"
+        /></label>
+        <div class="row">
+          <button value="cancel">取消</button
+          ><button value="reference" class="primary">确认并绘制</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="config">
       <form id="account">
         <h2><i data-icon="settings"></i>模型设置</h2>

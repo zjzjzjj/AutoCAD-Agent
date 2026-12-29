@@ -36,5 +36,5 @@ foreach ($name in 'env','puran') {
     Invoke-CheckedTool $python @('-m','pip','check')
 }
 if (!$NoPlugin -and (Test-Path 'C:\Program Files\Autodesk\AutoCAD 2026\AcMgd.dll')){
-    Invoke-CheckedTool dotnet @('build','apps/autocad-plugin','-c','Release')
+    & "$PSScriptRoot\install-plugin.ps1"
 }

@@ -227,9 +227,11 @@ def install(app, Submission, db, sql, lock, present, propose, token):
                         conflict("预览已过期")
                     if sql(
                         """SELECT 1 FROM tasks2 t JOIN sessions2 s ON t.session=s.id
-                        WHERE state='writing' AND (t.project=? OR s.document=?)""",
+                        WHERE state='writing' AND (t.project=? OR s.document=?)
+                        UNION ALL SELECT 1 FROM native_jobs WHERE project=? AND state NOT IN ('done','cancelled')""",
                         t.project,
                         doc,
+                        t.project,
                     ):
                         conflict("已有未核实的写入，请先检查图内标记")
                     if client == "autocad":

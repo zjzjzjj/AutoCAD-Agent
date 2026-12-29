@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import uuid
 from contextlib import closing
@@ -20,6 +21,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import cloud
 from backend.tasks import install
+from backend.workflow import install_v3
 from cad.design import Design, Model, Shape, build, interpret
 from cad.output import WORK, checks, export
 from cad.program import rebuild
@@ -115,6 +117,7 @@ class Task(Model):
     page: int = Field(1, ge=1)
     conversion: Literal["faithful", "engineering"] = "engineering"
     budget: Literal["quick", "standard", "deep"] = "standard"
+    token_budget: int = Field(0, ge=0)
     mode: Literal[
         "text", "cloud", "vision", "edit", "parameters", "scale", "restore", "import"
     ] = "text"
@@ -208,7 +211,7 @@ def capabilities():
         except Exception:
             pass
     return dict(
-        version="0.2",
+        version="0.3",
         provider=provider,
         tokenplus_ready=(DATA / "tokenplus.bin").exists(),
         mimo_ready=bool(os.getenv("OPENAI_API_KEY", "").strip()),
@@ -223,7 +226,7 @@ def capabilities():
             "circle",
             "dim",
         ],
-        budgets=cloud.BUDGET,
+        levels=cloud.LEVELS,
         formats=["pdf", "dxf", "png", "dwg"],
         configured=(DATA / "account.bin").exists(),
         autocad=Path(r"C:\Program Files\Autodesk\AutoCAD 2026\acad.exe").exists(),
@@ -289,6 +292,9 @@ def scaled(old, ratio):
             v * ratio if item.kind == "line" or i < 3 else v
             for i, v in enumerate(item.v)
         ]
+    for dimension in old.dimensions:
+        dimension.v = [v * ratio for v in dimension.v]
+        dimension.height *= ratio
     old.params = {k: v * ratio if k != "count" else v for k, v in old.params.items()}
     old.overlay = [v * ratio for v in old.overlay]
     old.reference = True
@@ -466,7 +472,9 @@ def run(t, action):
                 desc = t.text or t.mode
             with lock:
                 if sql(
-                    "SELECT 1 FROM tasks2 WHERE project=? AND state='writing'",
+                    """SELECT 1 FROM tasks2 WHERE project=? AND state='writing'
+                    UNION ALL SELECT 1 FROM native_jobs WHERE project=? AND state NOT IN ('done','cancelled')""",
+                    t.project,
                     t.project,
                 ):
                     raise HTTPException(409, "请先核实 AutoCAD 写入结果")
@@ -545,6 +553,7 @@ class Submission(Task):
 
 
 install(app, Submission, DB, sql, lock, present, propose, TOKEN)
+install_v3(app, sys.modules[__name__])
 if __name__ == "__main__":
     import uvicorn
     import win32crypt

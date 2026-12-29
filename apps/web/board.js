@@ -171,64 +171,8 @@ divider()
 addTool('选择', 'select')
 addTool('平移', 'pan')
 divider()
-addTool('直线', 'line')
-addTool('矩形', 'rect')
-addTool('圆', 'circle')
-divider()
 addTool('测量', 'measure')
 addTool('校准', 'scale')
-divider()
-function edit(items) {
-  if (design.kind !== 'general' && !confirm('手工编辑将解除本版本参数关联，历史版本可恢复。继续？'))
-    return say('已取消')
-  return apply({ mode: 'edit', items })
-}
-async function transform(name, dx = 0, dy = 0) {
-  if (!selected.size) throw Error('请先选择图元')
-  let items = structuredClone(design.items),
-    [x, y, X, Y] = row.check.bounds
-  if (name === '复制') {
-    let value = prompt('水平偏移, 垂直偏移', '20,0')
-    if (!value) return say('已取消')
-    let pair = value.split(/[,，]/).map(Number)
-    if (pair.length !== 2 || !pair.every(Number.isFinite)) throw Error('偏移无效')
-    ;[dx, dy] = pair
-  }
-  for (let i of [...selected].sort((a, b) => b - a)) {
-    if (name === '删除') {
-      items.splice(i, 1)
-      continue
-    }
-    let item = items[i]
-    if (name === '复制') {
-      item = structuredClone(item)
-      item.uid = ''
-      items.push(item)
-    }
-    let v = item.v
-    for (let j = 0; j < (v.length === 4 ? 4 : 2); j += 2) {
-      if (name === '旋转')
-        [v[j], v[j + 1]] = [(x + X) / 2 - (v[j + 1] - (y + Y) / 2), (y + Y) / 2 + v[j] - (x + X) / 2]
-      else {
-        v[j] += dx
-        v[j + 1] += dy
-      }
-    }
-    if (name === '旋转' && item.kind === 'arc') for (let k of [3, 4]) v[k] = (v[k] + 90) % 360
-    if (name === '旋转' && item.kind === 'text') item.rotation = (item.rotation + 90) % 360
-  }
-  await edit(items)
-}
-for (const [name, key] of [
-  ['复制', 'copy'],
-  ['旋转', 'rotate'],
-  ['删除', 'trash'],
-])
-  addTool(
-    name,
-    key,
-    execute(() => transform(name)),
-  )
 mode('选择')
 function toggle(btn, state) {
   btn.classList.toggle('active', state)
@@ -338,21 +282,6 @@ canvas.onpointerdown = (e) => {
     if (real > 0) execute(() => apply({ mode: 'scale', ratio: real / length }))()
     return
   }
-  let items = design.items.slice()
-  function add(kind, v) {
-    items.push({ kind, v, layer: '草绘' })
-  }
-  if (tool === '直线') add('line', [a, b, x, y])
-  if (tool === '圆') add('circle', [a, b, length])
-  if (tool === '矩形')
-    for (let line of [
-      [a, b, x, b],
-      [x, b, x, y],
-      [x, y, a, y],
-      [a, y, a, b],
-    ])
-      add('line', line)
-  execute(() => edit(items))()
 }
 canvas.oncontextmenu = (e) => e.preventDefault()
 canvas.onpointermove = (e) => {
@@ -384,25 +313,21 @@ canvas.onpointerup = (e) => {
       let inside = (m, n) => (m - x) * (m - d.x) <= 0 && (n - y) * (n - d.y) <= 0
       if (!hidden.has(s.layer) && inside(a, b) && (s.kind !== 'line' || inside(u, v))) selected.add(i)
     })
-  if (d.move && Math.hypot(x - d.x, y - d.y) * zoom > 4)
-    execute(() => transform('移动', x - d.x, y - d.y))()
-  else say('已选 ' + selected.size + ' 个图元')
+  say('已选 ' + selected.size + ' 个图元')
   paint()
 }
 window.onkeydown = (e) => {
   if (busy || $('config').open || e.target.matches('input,textarea,select')) return
   if (!e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') fit()
   if (e.key === 'Escape') mode('选择')
-  if (e.key === 'Delete') execute(() => transform('删除'))()
   if (e.ctrlKey && e.key === 'z') $('undo').click()
   if (e.ctrlKey && e.key === 'y') $('redo').click()
 }
 execute(async () => {
   token = (await (await fetch('/session', { headers: { 'X-Cad-Client': 'web' } })).json()).token
-  session = (await call('/api/v2/sessions', { client: 'web', document: crypto.randomUUID() })).session
   let caps = await call('capabilities')
-  $('connection').classList.add('ready')
-  $('connection').textContent = '本地服务已连接'
+  await refreshCad()
+  setInterval(refreshCad, 6000)
   if (caps.tokenplus_ready) models.selectedIndex = 1
   models.onchange()
   if ((await projects()).length) await openProject()

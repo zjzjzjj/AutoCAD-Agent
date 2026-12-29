@@ -49,7 +49,7 @@ sealed class NativePlan
             || Convert.ToInt32(Acad.GetSystemVariable("DBMOD"))!=mod || !Doc.Database.TileMode)
             throw new InvalidOperationException("当前文档、空间或状态已变化，请在原图重新生成预览。");
     }
-    static Entity Build(JsonNode n, Database db)
+    internal static Entity Build(JsonNode n, Database db)
     {
         var v=Values(n);
         if (v.Any(x=>!double.IsFinite(x) || Math.Abs(x)>1e8)) throw new InvalidOperationException("坐标超限");
@@ -71,7 +71,7 @@ sealed class NativePlan
         }
         return e;
     }
-    static double Check(Entity e,JsonNode item)
+    internal static double Check(Entity e,JsonNode item)
     {
         var v=Values(item);
         bool Near(Point3d p,int i=0)=>p.DistanceTo(Point(v,i))<.001;

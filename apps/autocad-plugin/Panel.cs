@@ -54,7 +54,7 @@ public partial class PanelCommands
         var prompt = new TextBox { Text="帮我生成一个长20m、宽5m的拱桥", AcceptsReturn=true,
             TextWrapping=TextWrapping.Wrap, Margin=new Thickness(6), MinHeight=78, Padding=new Thickness(6) };
         var model=new CheckBox { Content="开放式云端设计",Margin=new Thickness(6) };
-        var budget=new ComboBox { ItemsSource=new[]{"快速 · 2 次","标准 · 5 次","深度 · 10 次"},SelectedIndex=1, Margin=new Thickness(6) };
+        var budget=new ComboBox { ItemsSource=new[]{"快速草图","完整工程图","深度设计"},SelectedIndex=1, Margin=new Thickness(6) };
         var pause=new Button { Content="暂停", Margin=new Thickness(6) };
         var cancel=new Button { Content="取消", Margin=new Thickness(6) };
         var page=new TextBox { Text="1",Margin=new Thickness(6),Padding=new Thickness(4) };
@@ -111,7 +111,7 @@ public partial class PanelCommands
             }
             bool cloud=model.IsChecked==true && mode is "edit" or "new";
             var provider=cloud?(await api.Call("capabilities"))["provider"]?.ToString():"";
-            if(cloud && string.IsNullOrEmpty(provider))throw new InvalidOperationException("请在桌面端模型设置中配置 API");
+            if(cloud && string.IsNullOrEmpty(provider))throw new InvalidOperationException("请在网页模型设置中配置 API");
             if(cloud && MessageBox.Show("将向 "+provider+" 发送以下描述及当前设计参数、绘图步骤。继续？\n"+text,"确认云端设计",MessageBoxButton.OKCancel)!=MessageBoxResult.OK)
             {status.Text="已取消";return;}
             var project=before?.Row ?? await api.Call("projects",new {name="AutoCAD · "+DateTime.Now.ToString("MM-dd HH:mm")});

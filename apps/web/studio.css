@@ -1110,3 +1110,149 @@ dialog .row {
     gap: 4px;
   }
 }
+#paper {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: #202735;
+  padding: 14px;
+  display: flex;
+}
+#print {
+  width: 100%;
+  height: auto;
+  flex: none;
+  margin: auto;
+  cursor: zoom-in;
+  box-shadow: 0 3px 15px #0005;
+}
+.paperView #axis,
+.paperView #tools,
+.paperView #viewTools {
+  visibility: hidden;
+}
+.paperView #viewTools {
+  visibility: visible;
+  right: 8px;
+  bottom: 8px;
+}
+.paperView #viewTools > :not(#focus) {
+  display: none;
+}
+.papers h2 {
+  margin-bottom: 8px;
+}
+#layouts,
+#publish {
+  width: 100%;
+  font-size: 12px;
+}
+#publish {
+  margin-top: 8px;
+  color: var(--accent);
+}
+#connection {
+  cursor: pointer;
+}
+.quality,
+#remote {
+  margin: 10px 0;
+}
+.quality label,
+#remote label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #b2c1d9;
+  font-size: 12px;
+}
+#tokenCap {
+  height: 30px;
+  width: 112px;
+}
+#controls button {
+  min-width: 75px;
+}
+#progress {
+  margin-top: 12px;
+  display: grid;
+  gap: 7px;
+  color: #adc4ee;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#progress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: #578aff;
+}
+#progress summary {
+  cursor: pointer;
+}
+#log {
+  overflow: auto;
+  max-height: 180px;
+  white-space: pre-wrap;
+}
+#review {
+  width: min(700px, 90vw);
+}
+#review label {
+  display: block;
+  margin-top: 13px;
+}
+#review input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  margin: 0 6px;
+}
+#crop {
+  position: static;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 49vh;
+  margin: auto;
+  cursor: crosshair;
+}
+@media (max-width: 1180px) {
+  #openNative {
+    font-size: 12px;
+  }
+  #brand {
+    font-size: 16px;
+  }
+  #projects {
+    width: 125px;
+  }
+}
+@media (max-width: 950px) {
+  #library {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #connection {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  #library {
+    display: flex;
+  }
+  #openNative {
+    order: 5;
+  }
+  #openFolder {
+    order: 6;
+  }
+  #stage {
+    flex: none;
+  }
+  .papers {
+    flex: none;
+  }
+  #print {
+    align-self: center;
+  }
+}

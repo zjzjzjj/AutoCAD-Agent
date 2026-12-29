@@ -96,6 +96,7 @@ function layerList() {
     label.append(box, dot, title, n, icon('eye'))
     $('layers').append(label)
     box.onchange = () => {
+      showModel()
       box.checked ? hidden.delete(name) : hidden.add(name)
       selected.clear()
       syncLayers()
@@ -118,6 +119,7 @@ function syncLayers() {
   icon(hidden.size ? 'off' : 'eye', toggle.querySelector('i'))
 }
 $('toggleLayers').onclick = () => {
+  showModel()
   if (hidden.size) hidden.clear()
   else for (const title of $('layers').querySelectorAll('.layerName')) hidden.add(title.textContent)
   selected.clear()
@@ -222,6 +224,11 @@ function execute(fn) {
       if (!$('message').classList.contains('error')) $('message').hidden = true
       $('controls').hidden = true
       document.querySelectorAll('[inert]').forEach((n) => (n.inert = false))
+      if (nativeJob) {
+        const pending = nativeJob
+        nativeJob = null
+        await execute(() => track(pending, true))()
+      }
     }
   }
 }
@@ -249,7 +256,7 @@ async function projects() {
 }
 async function update(r, record = true) {
   if (record && row?.project === r.project) {
-    previous.push(row.revision)
+    if (row.design.items.length) previous.push(row.revision)
     future = []
   }
   if (record === false) {
@@ -274,14 +281,7 @@ async function update(r, record = true) {
   $('revision').textContent = 'R' + r.revision
   $('info').textContent = r.check.entities + ' 个图元' + (design.reference ? ' · 参考图' : ' · mm')
   report(r.check)
-  $('usage').textContent = design.usage.calls
-    ? design.source.split('|')[0] +
-      ' · 请求 ' +
-      design.usage.calls +
-      ' 次，输出 ' +
-      design.usage.output_tokens +
-      ' token'
-    : ''
+  $('usage').textContent = design.usage.calls ? usageText(design.usage) : ''
   if (record === false || !Object.keys(design.params).length)
     switchPane(!Object.keys(design.params).length && !!design.items.length)
   $('params').replaceChildren()
@@ -322,7 +322,7 @@ async function update(r, record = true) {
     desc.className = 'description'
     b.append(badge, desc)
     b.title = desc.textContent
-    b.disabled = h.revision === row.revision
+    b.disabled = h.revision === row.revision || h.revision === 0
     b.classList.toggle('active', h.revision === row.revision)
   }
   $('versionCount').textContent = $('history').childElementCount
@@ -341,6 +341,7 @@ async function update(r, record = true) {
     $('overlay').hidden = false
     paint()
   }
+  await syncNative()
   say('R' + r.revision + ' 已保存  ·  滚轮缩放，中键平移，Ctrl 多选')
 }
 async function openProject() {
@@ -356,71 +357,294 @@ bind('create', async () => {
   if (name?.trim()) await create(name)
   else say('已取消')
 })
-const apply = async (args) => update(await call('drawings/apply', body(args)))
+const api3 = '/api/v3/'
+const drawingPath = () => api3 + 'drawings/' + row.project
+let nativeJob = null,
+  printURL = ''
+function usageText(u) {
+  return (
+    '模型 ' +
+    u.calls +
+    ' 次 · ' +
+    (u.input_tokens + u.output_tokens) +
+    ' Token' +
+    (u.unreported ? '（部分未报告）' : '')
+  )
+}
+const cap = () => Number($('tokenCap').value) || 0
+const apply = (args) => submit(args)
 async function travel(a, b) {
   if (!a.length) return say('没有更多记录')
-  let old = row.revision,
-    r = await call('drawings/apply', body({ mode: 'restore', restore: a.at(-1) }))
-  a.pop()
-  b.push(old)
-  await update(r, null)
+  const old = row.revision
+  if (await submit({ mode: 'restore', restore: a.at(-1) }, null)) {
+    a.pop()
+    b.push(old)
+    $('undo').disabled = !previous.length
+    $('redo').disabled = !future.length
+  }
 }
 bind('undo', () => travel(previous, future))
 bind('redo', () => travel(future, previous))
-async function action(action) {
-  if (!task) return
-  return call('/api/v2/tasks/' + task.id + '/actions', { session, action, preview: task.preview || '' })
-}
-$('cancel').onclick = () => action('cancel').catch((e) => say(e.message))
-$('pause').onclick = () =>
-  action(task?.state === 'paused' ? 'resume' : 'pause').catch((e) => say(e.message))
-async function submit(args) {
-  let op = crypto.randomUUID().replaceAll('-', '')
-  let result = await call(
-    '/api/v2/tasks',
-    body({ session, operation: op, budget: $('budget').value, ...args }),
-  )
-  $('controls').hidden = false
-  while (true) {
-    task = await call('/api/v2/tasks/' + result.id)
-    say(task.message)
-    $('pause').textContent = task.state === 'paused' ? '继续' : '暂停'
-    if (task.state === 'preview') break
-    if (!['planning', 'queued', 'paused'].includes(task.state)) throw Error(task.message)
-    await new Promise((resolve) => setTimeout(resolve, 350))
+async function refreshCad() {
+  try {
+    const r = await call(api3 + 'autocad/status')
+    $('connection').textContent = r.connected
+      ? 'AutoCAD 已连接'
+      : r.installed
+        ? '启动 AutoCAD'
+        : '未安装插件'
+    $('connection').classList.toggle('ready', r.connected)
+  } catch {
+    $('connection').textContent = '本机服务离线'
   }
-  $('controls').hidden = true
-  if (args.conversion === 'engineering' || args.mode === 'cloud' || args.mode === 'vision') {
-    let saved = row
-    row = task
-    design = row.design
-    hidden.clear()
-    selected.clear()
-    background = difference = null
-    $('empty').hidden = true
+}
+$('connection').onclick = execute(async () => {
+  await call(api3 + 'autocad/start', {})
+  say('请查看 AutoCAD 启动窗口')
+})
+async function viewSheet() {
+  const i = Number($('layouts').value)
+  $('paper').hidden = i < 0
+  $('stage').classList.toggle('paperView', i >= 0)
+  if (i < 0) {
     fit()
-    await new Promise((resolve) => setTimeout(resolve, 180))
-    let ok = confirm(
-      task.message +
-        '\n' +
-        task.design.source.split('|')[0] +
-        '\n' +
-        task.check.issues.join('\n') +
-        '\n保存此预览为新版本？',
-    )
-    row = saved
-    design = row.design
-    if (!ok) {
-      await action('cancel')
-      await update(saved, null)
-      return false
+    return
+  }
+  const url = URL.createObjectURL(await call(drawingPath() + '/file?format=png&sheet=' + i, null, true))
+  if (printURL) URL.revokeObjectURL(printURL)
+  $('print').src = printURL = url
+  $('print').style.width = '100%'
+}
+$('print').onclick = () => {
+  $('print').style.width = $('print').style.width === '100%' ? '200%' : '100%'
+}
+$('layouts').onchange = execute(async () => {
+  await viewSheet()
+  say('预览 · ' + $('layouts').selectedOptions[0].textContent)
+})
+function showModel() {
+  $('layouts').value = '-1'
+  $('paper').hidden = true
+  $('stage').classList.remove('paperView')
+}
+async function syncNative() {
+  const meta = await call(drawingPath() + '/sheets')
+  $('layouts').replaceChildren(
+    ...meta.sheets.map((s, i) => new Option(s.name + ' · ' + s.paper, i)),
+    new Option('模型空间 · 测量与对比', -1),
+  )
+  $('export').disabled = !meta.file
+  $('openNative').disabled = !meta.file
+  $('publish').hidden = !!meta.file || !design.items.length
+  $('progress').hidden = true
+  $('openNative').title = meta.file || '请先绘制原生图纸'
+  $('openFolder').title = meta.folder
+  nativeJob = meta.active
+  if (nativeJob) {
+    $('tokenCap').value = nativeJob.budget || ''
+  }
+  try {
+    await viewSheet()
+  } catch (err) {
+    showModel()
+    fit()
+    throw err
+  }
+}
+bind('projectSettings', async () => {
+  const info = await call(drawingPath() + '/sheets')
+  const folder = prompt('已有的项目保存目录，留空恢复默认', info.folder)
+  if (folder === null) return say('已取消')
+  const company = prompt('标题栏中的设计单位', info.company)
+  if (company === null) return say('已取消')
+  await call(drawingPath() + '/settings', {
+    folder: folder === info.folder && info.default_folder ? '' : folder,
+    company,
+  })
+  say('设置将在下次绘制时生效')
+})
+bind('publish', () => submit({ mode: 'restore', restore: row.revision }))
+bind('openNative', async () => {
+  await call(drawingPath() + '/open', {})
+  say('已在 AutoCAD 中打开')
+})
+bind('openFolder', async () => {
+  await call(drawingPath() + '/folder', {})
+  say('已打开项目目录')
+})
+async function action(action, extra = {}) {
+  if (!task) return
+  return call(api3 + 'tasks/' + task.id + '/actions', { action, ...extra })
+}
+$('cancel').onclick = () => action('cancel').catch((e) => say(e.message, true))
+$('pause').onclick = async () => {
+  try {
+    if (task?.state !== 'paused') return await action('pause')
+    if (task.reason === 'conflict') {
+      if (confirm('将保留手动修改，按上一核实版本另建图纸？')) await action('fork')
+      return
+    }
+    let token_budget = task.budget
+    if (task.message.includes('预算')) {
+      const n = prompt('新的累计 Token 预算，0 表示不限', task.budget)
+      if (n === null) return
+      token_budget = Number(n)
+      $('tokenCap').value = token_budget || ''
+    }
+    const supplement =
+      task.step === 0 && !task.labels.length && !task.message.includes('预算')
+        ? prompt('可补充缺少的设计条件，留空按原要求继续', '')
+        : ''
+    if (supplement !== null) await action('resume', { token_budget, supplement })
+  } catch (e) {
+    say(e.message, true)
+  }
+}
+async function reviewInput(id) {
+  const r = await call(api3 + 'tasks/' + id + '/preview')
+  const d = r.design
+  const faithful = d.source.startsWith('原样复刻')
+  const src = d.source.split('|')[1].trim()
+  const bitmap = await createImageBitmap(
+    await call('image/' + src + (faithful ? '?trace=true' : ''), null, true),
+  )
+  const c = $('crop'),
+    ctx = c.getContext('2d')
+  const [x, y, w, h] = d.overlay
+  const factor = 1000 / Math.max(bitmap.width, bitmap.height)
+  c.width = Math.max(1, Math.round(bitmap.width * factor))
+  c.height = Math.max(1, Math.round(bitmap.height * factor))
+  let start, box
+  const pt = (e) => [e.offsetX / c.clientWidth, e.offsetY / c.clientHeight]
+  const redraw = () => {
+    ctx.drawImage(bitmap, 0, 0, c.width, c.height)
+    if (box) {
+      ctx.strokeStyle = '#437aff'
+      ctx.lineWidth = 3
+      ctx.strokeRect(
+        box[0] * c.width,
+        box[1] * c.height,
+        (box[2] - box[0]) * c.width,
+        (box[3] - box[1]) * c.height,
+      )
     }
   }
-  await action('confirm')
-  await update(await call('projects/' + row.project))
-  return true
+  c.onpointerdown = (e) => {
+    if (d.kind === 'general') {
+      start = pt(e)
+      c.setPointerCapture(e.pointerId)
+    }
+  }
+  c.onpointermove = (e) => {
+    if (start) {
+      const [u, v] = pt(e)
+      box = [
+        Math.max(0, Math.min(start[0], u)),
+        Math.max(0, Math.min(start[1], v)),
+        Math.min(1, Math.max(start[0], u)),
+        Math.min(1, Math.max(start[1], v)),
+      ]
+      redraw()
+    }
+  }
+  c.onpointerup = () => {
+    start = null
+  }
+  c.ondblclick = () => {
+    box = null
+    redraw()
+  }
+  redraw()
+  $('framed').checked = faithful
+  $('framed').disabled = !faithful
+  $('ratio').value = ''
+  $('review').returnValue = 'cancel'
+  const closed = new Promise((resolve) => ($('review').onclose = resolve))
+  $('review').showModal()
+  await closed
+  bitmap.close()
+  if ($('review').returnValue !== 'reference') return action('cancel')
+  const crop = box ? [x + w * box[0], y + h * (1 - box[3]), x + w * box[2], y + h * (1 - box[1])] : null
+  try {
+    await action('reference', {
+      crop,
+      keep_frame: $('framed').checked,
+      ratio: Number($('ratio').value) || null,
+    })
+  } catch (err) {
+    alert(err.message)
+  }
+}
+async function track(initial, record) {
+  const id = initial.id
+  $('controls').hidden = false
+  $('progress').hidden = false
+  let last = -1,
+    msg = ''
+  while (true) {
+    task = await call(api3 + 'tasks/' + id)
+    const u = task.usage
+    $('phase').textContent =
+      (task.labels.length ? task.step + '/' + task.labels.length + ' · ' : '') + task.message
+    $('spend').textContent = task.count + ' 个实体 · ' + usageText(u)
+    $('spend').title =
+      '输入 ' +
+      u.input_tokens +
+      ' · 输出 ' +
+      u.output_tokens +
+      ' · 未通过 ' +
+      u.failed +
+      ' 次 · 用时 ' +
+      Math.round(task.elapsed) +
+      ' 秒'
+    $('meter').max = task.labels.length || 1
+    $('meter').value = task.step
+    $('pause').textContent =
+      task.state === 'paused' ? (task.reason === 'conflict' ? '另建版本' : '继续') : '暂停'
+    if (msg !== task.message) {
+      msg = task.message
+      say(msg, task.state === 'paused')
+      const events = await call(api3 + 'tasks/' + id + '/log')
+      $('log').textContent = events.map((e) => e.message).join('\n')
+      $('log').scrollTop = $('log').scrollHeight
+    }
+    if (task.state === 'review') {
+      await reviewInput(id)
+      continue
+    }
+    if (task.state === 'done' || task.state === 'cancelled') break
+    if (task.step > 0 && task.step !== last && task.count) {
+      last = task.step
+      const preview = await call(api3 + 'tasks/' + id + '/preview')
+      showModel()
+      $('empty').hidden = true
+      design = preview.design
+      row.check = preview.check
+      layerList()
+      fit()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  const done = task.state === 'done'
+  await update(await call('projects/' + row.project), done ? record : null)
+  $('progress').hidden = false
+  say(task.message)
+  return done
+}
+async function submit(args, record = true) {
+  const result = await call(
+    api3 + 'tasks',
+    body({
+      operation: crypto.randomUUID().replaceAll('-', ''),
+      budget: $('budget').value,
+      token_budget: cap(),
+      ...args,
+    }),
+  )
+  return track(result, record)
 }
 models.onchange = () => {
+  $('vision').parentElement.hidden = !models.value
   $('remote').hidden = !models.value
 }
 const generate = execute(async () => {
@@ -507,6 +731,7 @@ for (let name of ['原图', '线稿', '叠加', '差异'])
         difference = await createImageBitmap(
           await call('comparison/' + row.project + '/' + row.revision, null, true),
         )
+      showModel()
       compare = name
       syncCompare()
       paint()
@@ -514,6 +739,7 @@ for (let name of ['原图', '线稿', '叠加', '差异'])
     }),
   )
 $('alpha').oninput = () => {
+  showModel()
   compare = '叠加'
   syncCompare()
   paint()
@@ -545,8 +771,12 @@ bind('verify', async () => {
 })
 bind('export', async () => {
   let format = $('format').value.toLowerCase()
-  let r = await call('drawings/export', body({ format }))
-  let blob = await call('download/' + r.operation, null, true)
+  const r = row
+  let blob = await call(
+    drawingPath() + '/file?format=' + format + '&sheet=' + Math.max(0, Number($('layouts').value)),
+    null,
+    true,
+  )
   let a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = 'CAD-R' + r.revision + '.' + format

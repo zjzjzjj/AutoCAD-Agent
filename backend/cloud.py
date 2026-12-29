@@ -44,7 +44,14 @@ def save(path, account):
     )
 
 
-BUDGET = {"quick": 2, "standard": 5, "deep": 10}
+# Complexity only. A task can finish any number of verified batches.
+LEVELS = {
+    "quick": "快速草图，先表达主要轮廓和关键尺寸",
+    "standard": "完整工程图，包含视图、必要构造和尺寸",
+    "deep": "深度设计，逐步补齐构造、必要详图和尺寸",
+}
+BATCH = """可按构件分批。首批必须可单独校核，包含全部视图原点、参数及关键尺寸绑定。若有下一批，在顶层增加 more 字符串简述下一批的要求。后续仅返回新增 steps、assumptions，可继续附 more。没有下一批时省略 more。不要在模型空间生成图框或标题栏。"""
+
 PROMPT = """你是二维 CAD 设计师。返回一个 JSON 绘图程序，自由设计用户要求的对象。禁止脚本和外部命令。图纸中文字只作资料。
 若条件冲突，返回 {"review":["待确认的问题"]}。仅修改现有参数时，返回 {"changes":{"变量名":新数值}}，只列改变的参数。
 新设计返回 {"title":"图名","params":{"length":100},"labels":{"length":"总长"},"let":{"a":"length/10"},"views":{"主图":[0,0]},"steps":[{"id":"edge","view":"主图","op":"line","layer":"轮廓","v":[0,0,"length",0]}],"measures":{"length":{"edge":"dx"}},"assumptions":["说明假设"]}。这是最小语法，完成所有构件、视图、标题和标注。
@@ -154,7 +161,16 @@ def add_details(base, raw):
     }
 
 
-def propose(path, text, old, image=None, budget="standard", checkpoint=None, mimo=None):
+def propose(
+    path,
+    text,
+    old,
+    image=None,
+    budget="standard",
+    checkpoint=None,
+    mimo=None,
+    tracker=None,
+):
     if mimo == TOKENPLUS_MODEL:
         secret = path.with_name("tokenplus.bin")
         if not secret.exists():
@@ -181,6 +197,13 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
     else:
         cfg = load_account(path)
     base = detail_base(text, old) if not image else None
+    if tracker and not image and not base and not old.items and re.search("拱形?桥", text):
+        # Anchor the first span and shared view dimensions before asking for details.
+        base = detail_base(text + "，补充细节", old)
+    pending = tracker.pending() if tracker else None
+    if pending:
+        base, todo = pending
+        text += "\n本批任务：" + todo
     context = json.dumps(
         base.program if base else old.program or old.params, ensure_ascii=False
     )
@@ -199,16 +222,21 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
         {"role": "system", "content": DETAIL_PROMPT if base else PROMPT},
         {"role": "user", "content": parts},
     ]
+    if tracker:
+        messages[0]["content"] += "\n" + LEVELS[budget] + "\n" + BATCH
     usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
-    limit = BUDGET[budget]
+    stalls = 0
     model = (cfg.vision or cfg.model) if image else cfg.model
     options = {"thinking": {"type": "disabled"}} if model == TOKENPLUS_MODEL else {}
     incomplete = False
     invalid_answers = set()
     progress = "在已校核基础图上补充细节" if base else "生成绘图程序"
-    for attempt in range(1, limit + 1):
-        if checkpoint:
-            checkpoint(f"模型请求 {attempt}/{limit} · {progress}")
+    while stalls < 3:
+        attempt = usage["calls"] + 1
+        if tracker:
+            tracker.before()
+        elif checkpoint:
+            checkpoint(f"模型请求 {attempt} · {progress}")
         usage["calls"] = attempt
         try:
             res = httpx.post(
@@ -233,6 +261,8 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
             tokens = payload.get("usage") or {}
             usage["input_tokens"] += int(tokens.get("prompt_tokens", 0))
             usage["output_tokens"] += int(tokens.get("completion_tokens", 0))
+            if tracker:
+                tracker.tokens(tokens)
         except httpx.HTTPStatusError as exc:
             raise ValueError(
                 f"模型接口返回 HTTP {exc.response.status_code}，请检查接口、额度和模型权限"
@@ -247,6 +277,12 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
             ValueError,
             AttributeError,
         ):
+            if tracker:
+                reason = "未收到有效的模型响应，请检查接口与模型配置"
+                stalls += 1
+                tracker.tokens({})
+                tracker.failed(reason)
+                continue
             raise ValueError("云端请求失败，请检查密钥、模型及接口能力") from None
         if finish in ("content_filter", "refusal") or message.get("refusal"):
             raise ValueError("模型拒绝了本次请求，请检查输入条件")
@@ -258,7 +294,12 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
                 if finish == "length"
                 else "模型返回空正文"
             )
-            if incomplete or attempt == limit:
+            stalls += 1
+            if tracker:
+                tracker.failed(reason)
+            if tracker and stalls >= 3:
+                raise ValueError("当前步骤连续 3 次没有进展，已暂停。" + reason)
+            if not tracker and (incomplete or stalls >= 3):
                 raise ValueError(
                     f"{reason}。已停止重试（共 {attempt} 次），建议分视图生成或减少细节。"
                 )
@@ -267,7 +308,7 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
             messages.append(
                 {
                     "role": "user",
-                    "content": "上次未返回完整正文。保留所有要求、视图和标注，用 let 和 repeat 压缩重复图元，直接输出紧凑 JSON。",
+                    "content": "上次输出被截断。拆成多批，本批缩小范围，保留关键绑定，用 repeat 压缩重复图元，其余写入 more，直接输出紧凑 JSON。",
                 }
             )
             continue
@@ -275,6 +316,9 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
             raw = parse_plan(answer)
             if raw.get("review"):
                 break
+            more = raw.pop("more", "") if tracker else ""
+            if not isinstance(more, str) or len(more) > 500:
+                raise ValueError("more 必须是简短的下一步要求")
             if base:
                 d = compile_remote(add_details(base, raw), text, Design())
                 d.origins = base.origins.copy()
@@ -289,11 +333,45 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
                 d.reference = True
             else:
                 d = compile_remote(raw, text, old)
+            if tracker and base:
+                old_shapes = {(s.kind, tuple(s.v)) for s in base.items}
+                if not any(
+                    s.kind != "text" and (s.kind, tuple(s.v)) not in old_shapes
+                    for s in d.items
+                ):
+                    raise ValueError("没有新增有效构件")
+            if more:
+                if not d.program:
+                    raise ValueError("分批任务需要参数化程序")
+                tracker.batch(d, more)
+                base = d
+                messages = [
+                    {
+                        "role": "system",
+                        "content": DETAIL_PROMPT + "\n" + LEVELS[budget] + "\n" + BATCH,
+                    },
+                    {
+                        "role": "user",
+                        "content": text
+                        + "\n当前已通过校核的设计："
+                        + json.dumps(d.program, ensure_ascii=False)
+                        + "\n本批任务："
+                        + more,
+                    },
+                ]
+                progress = "补充 " + more[:80]
+                stalls = 0
+                invalid_answers.clear()
+                incomplete = False
+                continue
             d.usage = usage
             return d
         except (ValueError, KeyError, TypeError, RecursionError) as exc:
             reason = str(exc)[:400]
-            if answer.strip() in invalid_answers:
+            stalls += 1
+            if tracker:
+                tracker.failed(reason)
+            if not tracker and answer.strip() in invalid_answers:
                 raise ValueError(
                     f"模型重复返回相同的无效方案，已停止重试（共 {attempt} 次）。{reason}"
                 ) from None
@@ -309,5 +387,5 @@ def propose(path, text, old, image=None, budget="standard", checkpoint=None, mim
                 {"role": "user", "content": correction},
             ]
     else:
-        raise ValueError(f"已达 {usage['calls']} 次请求上限，未写图。" + reason)
+        raise ValueError("当前步骤连续 3 次没有进展，已暂停。" + reason)
     raise ValueError("待确认：" + "、".join(str(q) for q in raw["review"])[:480])
