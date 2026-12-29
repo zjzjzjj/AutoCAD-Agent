@@ -225,12 +225,32 @@ def align(graph, info, values, disputes=None):
 
     graph = copy.deepcopy(graph)
     points = graph["points"].copy()
+    # Filter malformed rows before indexing or doing arithmetic. Unknown
+    # feature IDs are handled later, after geometric reassociation.
+    from pydantic import TypeAdapter, ValidationError
+
+    from recognition.redraw import Base, Kind
+
+    reader = TypeAdapter(Base | tuple[Kind, str, str, float, float, float, float, str])
+    parsed = []
+    for i, row in enumerate(graph.get("dims", []), 1):
+        try:
+            parsed.append(list(reader.validate_python(row)))
+        except ValidationError:
+            graph.setdefault("issues", []).append(f"第 {i} 条标注格式异常，请核对原图")
+    graph["dims"] = parsed
     # A model can swap the corners of a notch. Match the cyclic order to the
     # independent image evidence before fitting exact dimensions.
     profiles = info["profiles"]
     for path in graph.get("paths", []):
         if not path:
             continue
+        # Some readers explicitly repeat the first vertex to close a loop.
+        path[:] = [key for j, key in enumerate(path) if j == 0 or key != path[j - 1]]
+        if len(path) > 1 and path[-1] == path[0]:
+            path.pop()
+        if any(key not in points for key in path):
+            raise ValueError("轮廓引用了不存在的顶点，请核对点表")
         # Remove a spurious extension only if every other vertex of the loop
         # matches a distinct corner of an independently detected closed feature.
         for profile in profiles:
@@ -267,6 +287,33 @@ def align(graph, info, values, disputes=None):
     }
     used.update(row[0] for k in ("circles", "arcs") for row in graph.get(k, []))
     used.update(key for row in graph.get("regular", []) for key in row[:3])
+    # The reader can report a hole's width and vertices but omit its feature
+    # record. Recover it only with matching endpoint AND closed-profile evidence.
+    for i, profile in enumerate(profiles):
+        if profile[0] != "hex":
+            continue
+        _, cx, cy, width = profile
+        tol = max(3, width * 0.06)
+        center = f"hex{i}"
+        if center in points or any(
+            math.dist(points[p], [cx, cy]) <= tol for p, *_ in graph.get("regular", [])
+        ):
+            continue
+        for dim in graph.get("dims", []):
+            if len(dim) < 3 or dim[0] != "x":
+                continue
+            a, b = dim[1:3]
+            if a not in points or b not in points or a in used or b in used:
+                continue
+            left, right = sorted([a, b], key=lambda key: points[key][0])
+            if (
+                math.dist(points[left], [cx - width / 2, cy]) <= tol
+                and math.dist(points[right], [cx + width / 2, cy]) <= tol
+            ):
+                points[center] = [cx, cy]
+                graph.setdefault("regular", []).append([center, left, right, 6])
+                used.update((center, left, right))
+                break
     points = {k: v for k, v in points.items() if k in used}
     graph["points"] = points
     for d in graph.get("dims", []):
@@ -287,6 +334,14 @@ def align(graph, info, values, disputes=None):
             if dist < max(info["width"], info["height"]) * 0.18:
                 d[1:3] = [a, b]
                 d[7:] = [c]
+    return bind_rulers(graph, info, values, disputes)
+
+
+def bind_rulers(graph, info, values, disputes=None, whole=None):
+    """Resolve projected distances against real vertices, never scale numbers from pixels."""
+    from statistics import median
+
+    points = graph["points"]
     rulers = info["rulers"]
     if len(values) != len(rulers) or len(rulers) < 3:
         return graph
@@ -307,16 +362,28 @@ def align(graph, info, values, disputes=None):
 
         return min(points, key=score)
 
-    for (k, a, b, line), val in zip(rulers, values):
+    for index, ((k, a, b, line), val) in enumerate(zip(rulers, values)):
         axis = int(k == "y")
         start, end = nearest(a, axis, line), nearest(b, axis, line)
         local_value = val
         global_values = {
             float(d[3])
             for d in graph["dims"]
-            if d[0] == k and {d[1], d[2]} == {start, end}
+            if d[0] == k
+            and {d[1], d[2]} == {start, end}
+            and not any(
+                other == k
+                and abs(d[5 - axis] - baseline) + 5 < abs(d[5 - axis] - line)
+                and lo - 3 <= d[4 + axis] <= hi + 3
+                and abs((hi - lo) - d[3] * scale) < 4
+                for other, lo, hi, baseline in rulers
+            )
         }
-        if not val or abs(b - a - val * scale) > max(3.5, val * scale * 0.04):
+        if whole and index in whole:
+            global_values.add(whole[index])
+        if whole is None and (
+            not val or abs(b - a - val * scale) > max(3.5, val * scale * 0.04)
+        ):
             options = {
                 float(d[3])
                 for d in graph["dims"]
@@ -331,9 +398,15 @@ def align(graph, info, values, disputes=None):
             if not val:
                 continue
 
+        if not val:
+            continue
         if start == end or max(
             abs(points[key][axis] - t) for key, t in [(start, a), (end, b)]
         ) > max(4, 0.006 * info["width"]):
+            if whole is not None:
+                graph["issues"].append(
+                    f"第 {index + 1} 个候选标注 {val:g} 无法找到两个端点"
+                )
             continue
         if (
             found

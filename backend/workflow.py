@@ -20,7 +20,7 @@ from pydantic import Field
 from win32com.shell import shell, shellcon
 
 from backend import components, native, reconstruction
-from cad.design import Design, Model, Dimension
+from cad.design import Design, Dimension, Model
 from cad.intent import validate
 from cad.output import checks
 from cad.sheets import build_plan, detail
@@ -149,6 +149,9 @@ def install_v3(app, svc):
         "UPDATE native_jobs SET state='paused' WHERE state NOT IN ('done','cancelled','review','paused')"
     )
     signals = {}
+    sql(
+        "CREATE TABLE IF NOT EXISTS verified_imports(fingerprint TEXT PRIMARY KEY,graph TEXT NOT NULL)"
+    )
 
     def get(op):
         rows = sql("SELECT state,payload FROM native_jobs WHERE id=?", op)
@@ -545,6 +548,17 @@ def install_v3(app, svc):
                         json.dumps(plan["sheets"]),
                     ),
                 )
+                rec = j.get("reconstruction")
+                if key := reconstruction.verified_key(rec):
+                    c.execute(
+                        "INSERT OR REPLACE INTO verified_imports VALUES(?,?)",
+                        (
+                            key,
+                            json.dumps(
+                                {"graph": rec["graph"], "values": rec.get("values", [])}
+                            ),
+                        ),
+                    )
                 j.update(
                     state="done",
                     message=f"已保存并回读 {file.name}"
@@ -758,10 +772,29 @@ def install_v3(app, svc):
             **{
                 k: v
                 for k, v in r.items()
-                if k not in ("raw", "past", "future", "values", "evidence")
+                if k
+                not in (
+                    "raw",
+                    "past",
+                    "future",
+                    "values",
+                    "evidence",
+                    "indexed",
+                    "last_invalid",
+                    "fingerprint",
+                )
             },
             "state": j["state"],
             "can_generate": reconstruction.deliverable(r),
+            "can_realign": bool(
+                r.get("raw")
+                and not (
+                    r["past"]
+                    or r["future"]
+                    or r["locks"]
+                    or r.get("indexed", {}).get("complete")
+                )
+            ),
             "evidence": {
                 k: r["evidence"].get(k)
                 for k in (

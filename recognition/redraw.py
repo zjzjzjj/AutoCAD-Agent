@@ -70,9 +70,11 @@ class Graph(Model):
             self.circles + self.arcs
         ):
             raise ValueError("同心圆需独立中心编号")
-        for k, a, b, v, x, y, q, *vertex in self.dims:
-            if not {a, b, *vertex} <= ids or not (0 < v <= 1e7 and 0 <= q <= 1):
-                raise ValueError("尺寸引用或数值无效")
+        for index, (k, a, b, v, x, y, q, *vertex) in enumerate(self.dims, 1):
+            if not {a, b, *vertex} <= ids:
+                raise ValueError(f"第 {index} 条标注引用了不存在的端点，请重新选择")
+            if not (0 < v <= 1e7 and 0 <= q <= 1):
+                raise ValueError(f"第 {index} 条标注的数值或置信度超出范围")
             if k == "angle" and (len({a, b, *vertex}) != 3 or v >= 180):
                 raise ValueError("角度需两个端点和独立顶点")
             if k in ("diameter", "radius") and a not in {

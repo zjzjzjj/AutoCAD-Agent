@@ -247,3 +247,190 @@ def test_reject_double_strokes_and_skip_credit():
     g.texts.append(("@credit", 20, 20, 10, 0))
     d, *_ = solve(g)
     assert [s.text for s in d.items if s.kind == "text"] == ["单位 mm"]
+
+
+def test_isolate_bad_anchor_repeat_and_invalid_reading():
+    from recognition.evidence import align
+
+    raw = rectangle().model_dump(mode="json")
+    raw["paths"][0].extend(["D", "A"])
+    raw["dims"].extend([["x", "missing", "D", 8, 14, 20, 0.91], ["y", "A"]])
+    matched = align(raw, {"profiles": [], "rulers": []}, [])
+    graph = Graph.model_validate(rc.checked_graph(matched))
+    assert graph.paths == [list("ABCD")]
+    d, *_ = solve(graph)
+    assert d.reference and len(d.dimensions) == 5
+    assert not any("input_value" in msg for msg in d.review)
+    assert any("端点" in msg for msg in d.review)
+
+
+def test_hex_requires_both_closed_profile_and_dimension():
+    from recognition.evidence import align
+
+    raw = rectangle().model_dump(mode="json")
+    raw["points"].update(L=[23, 38], R=[43, 38])
+    raw["dims"].append(["x", "L", "R", 10, 33, 50, 0.98])
+    ev = {"profiles": [["hex", 33, 38, 20]], "rulers": []}
+    found = align(raw, ev, [])
+    assert found["regular"] == [["hex0", "L", "R", 6]]
+    assert Graph.model_validate(found).points["hex0"] == (33, 38)
+    assert not align(raw, {**ev, "profiles": []}, [])["regular"]
+    raw["dims"].pop()
+    assert not align(raw, ev, [])["regular"]
+
+
+def test_saved_crop_results_survive_invalid_model_reply(monkeypatch):
+    ev = {
+        "width": 145,
+        "height": 100,
+        "profiles": [
+            [[10, 70], [110, 70], [110, 10], [10, 10]],
+            ["circle", 60, 40, 18],
+        ],
+        "rulers": [
+            ["x", 10, 110, 80],
+            ["y", 10, 70, 120],
+            ["x", 10, 60, 3],
+            ["y", 40, 70, 2],
+        ],
+    }
+    rec = {
+        "source": "file/1",
+        "locks": [],
+        "evidence": ev,
+        "values": [50, 30, None, 15],
+    }
+    calls = []
+
+    def request(*args):
+        calls.append(args[2])
+        if len(calls) == 1:
+            raise ValueError("回复不是完整 JSON")
+        return {
+            "complete": True,
+            "keep": [0, 1],
+            "readings": {"2": 25},
+            "holes": [[1, "diameter", 9, 82, 25]],
+        }
+
+    monkeypatch.setattr(rc, "request", request)
+    d = rc.read_graph(
+        rec, None, None, SimpleNamespace(failed=lambda msg: None), lambda msg: None, ""
+    )
+    assert len(calls) == 2 and rc.LABELS not in calls
+    assert not d.reference
+    assert [round(dim.value, 5) for dim in d.dimensions] == [50, 30, 25, 15, 9]
+    assert rec["values"][2] is None
+
+
+@pytest.mark.parametrize("step", ["crops", "ids", "incomplete"])
+def test_optional_pass_cannot_exhaust_retries(step, monkeypatch):
+    ev = {
+        "width": 145,
+        "height": 100,
+        "profiles": [[[10, 70], [110, 70], [110, 10], [10, 10]]],
+        "rulers": [
+            ["x", 10, 110, 80],
+            ["y", 10, 70, 120],
+            ["x", 10, 60, 3],
+            ["y", 40, 70, 2],
+        ],
+    }
+    rec = {"source": "file/1", "locks": [], "evidence": ev}
+    if step != "crops":
+        rec["values"] = [50, 30, 25, 15]
+    calls = []
+
+    def request(cfg, images, prompt, meter):
+        calls.append(prompt)
+        if prompt.startswith(rc.READ):
+            return rectangle().model_dump(mode="json")
+        if step == "crops":
+            assert prompt == rc.LABELS
+            return {"values": [50]}
+        assert "features" in prompt
+        if step == "incomplete":
+            return {"complete": False, "keep": []}
+        return {"complete": True, "keep": [77]}
+
+    monkeypatch.setattr(rc, "request", request)
+    d = rc.read_graph(
+        rec,
+        Image.new("RGB", (145, 100)),
+        None,
+        SimpleNamespace(failed=lambda msg: None),
+        lambda msg: None,
+        "",
+    )
+    assert len(calls) == (2 if step == "incomplete" else 3)
+    assert not d.reference and len(d.dimensions) == 5
+    assert not rec.get("indexed", {}).get("complete")
+
+
+def test_realign_respects_manual_edits():
+    rec = {
+        "source": "file/1",
+        "version": 0,
+        "locks": [],
+        "past": [],
+        "future": [],
+        "evidence": {"profiles": [], "rulers": [], "width": 145, "height": 100},
+        "raw": rectangle().model_dump(mode="json"),
+    }
+    rc.edit(rec, rc.Change(version=0, action="realign"))
+    assert rec["version"] == 1 and rc.deliverable(rec)
+    rc.edit(
+        rec, rc.Change(version=1, action="edit", dims=rec["graph"]["dims"], locks=[1])
+    )
+    with pytest.raises(ValueError, match="未经人工修改"):
+        rc.edit(rec, rc.Change(version=2, action="realign"))
+    assert rec["locks"] == [1] and rec["version"] == 2
+
+
+def test_cache_reuse_requires_exact_source_and_verified_delivery(tmp_path, monkeypatch):
+    from threading import Lock
+
+    source = tmp_path / "image.png"
+    Image.new("RGB", (145, 100), "white").save(source)
+    t = service.Task(
+        project="new", source="copy", revision=0, mode="import", conversion="smart"
+    )
+    cfg = SimpleNamespace(model="reader")
+    key = rc.fingerprint(source, t, cfg)
+    rec = {
+        "source": "first/1",
+        "graph": rectangle().model_dump(mode="json"),
+        "locks": [],
+        "evidence": {"width": 145, "height": 100},
+        "fingerprint": key,
+    }
+    rc.recalc(rec)
+    assert not rc.verified_key(rec)
+    rec.update(audit=[], readback=10)
+    assert rc.verified_key(rec) == key
+    for field, value in [
+        ("audit", ["待核实"]),
+        ("past", [[1]]),
+        ("locks", [0]),
+        ("approval", "reference"),
+    ]:
+        assert not rc.verified_key({**rec, field: value})
+    import json
+
+    saved = json.dumps({"graph": rec["graph"], "values": []})
+    svc = SimpleNamespace(
+        input_file=lambda _: source,
+        image=lambda _: tmp_path / "preview.png",
+        file_lock=Lock(),
+        sql=lambda q, k: [(saved,)] if k == key else [],
+    )
+    monkeypatch.setattr(rc, "config", lambda *_: cfg)
+    monkeypatch.setattr(rc, "request", lambda *_: pytest.fail("重复请求模型"))
+    j = {}
+    d = rc.read(svc, j, t, None, lambda _: None)
+    assert j["reconstruction"]["cached"] and d.source.endswith("copy/1")
+    assert len(d.dimensions) == 5
+    assert rc.fingerprint(source, t.model_copy(update={"page": 2}), cfg) != key
+    assert not rc.fingerprint(source, t.model_copy(update={"text": "修改孔径"}), cfg)
+    Image.new("RGB", (145, 100), "black").save(source)
+    assert rc.fingerprint(source, t, cfg) != key

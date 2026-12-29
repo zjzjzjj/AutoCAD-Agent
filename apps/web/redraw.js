@@ -146,13 +146,14 @@ async function reviewRedraw(id, apiCall, authorize) {
   function mark() {
     dirty = true
     el('rdGo').disabled = el('rdReference').disabled = true
+    el('rdAlign').disabled = true
     status('修改后请重新计算，再核对实测值')
   }
   function rows() {
     const scroll = list.scrollTop
     list.replaceChildren()
     const dims = data.graph.dims
-    el('rdModel').textContent = data.model
+    el('rdModel').textContent = data.model + (data.cached ? ' · 已复用同图识别结果' : '')
     el('rdIssues').textContent =
       [...data.issues, ...(data.audit || [])].join('\n') || '尺寸方程已通过校核'
     el('rdFacts').textContent =
@@ -169,6 +170,8 @@ async function reviewRedraw(id, apiCall, authorize) {
     el('rdBox').hidden = done
     el('rdUndo').disabled = !data.undo
     el('rdRedo').disabled = !data.redo
+    el('rdAlign').hidden = !data.can_realign
+    el('rdAlign').disabled = dirty
     for (const [i, d] of dims.entries()) {
       const row = document.createElement('div'),
         actual = data.rows[i]
@@ -310,6 +313,7 @@ async function reviewRedraw(id, apiCall, authorize) {
     el('rdReference').onclick = () => send('reference')
     el('rdSolve').onclick = () => send('edit', { dims: data.graph.dims, locks: data.locks })
     el('rdUndo').onclick = () => send('undo')
+    el('rdAlign').onclick = () => send('realign')
     el('rdRedo').onclick = () => send('redo')
     el('rdMode').onchange = el('rdFit').onclick = fit
     el('rdAdd').onclick = () => {
