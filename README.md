@@ -31,7 +31,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 
 本地绘图无需密钥，支持带孔板、法兰、简单房间布局、拱桥和部分几何组合。云端模型可在受限的绘图程序中组合线、折线、多边形、矩形、圆、三点圆弧、文字、对齐尺寸、表达式和重复构件。程序在本机校核，模型没有系统命令和任意 CAD 命令权限。复杂构造和不同视图间的一致性仍需人工复核。
 
-右侧选择模型，确认发送本轮需求、设计参数和绘图步骤。视觉模式还会发送所选页的预览，需模型支持图片。MiMo 使用启动服务时的 `OPENAI_API_KEY`。DeepSeek V4.1 Flash 1214 预设读取本机加密的 `tokenplus.bin`。新机器可在「模型设置」使用兼容 Chat Completions 的 HTTPS 地址、模型名和密钥，例如 `https://api.tokenplus.cn/v1` 与 `deepseek/deepseek-v4.1-flash-1214`。
+选择云端模型后，点击「开始绘制」或按 Ctrl + Enter 会直接发送本轮需求、设计参数和绘图步骤。仅勾选「发送当前页」时附带导入页预览，需模型支持图片。MiMo 使用启动服务时的 `OPENAI_API_KEY`。DeepSeek V4.1 Flash 1214 预设读取本机加密的 `tokenplus.bin`。新机器可在「模型设置」使用兼容 Chat Completions 的 HTTPS 地址、模型名和密钥，例如 `https://api.tokenplus.cn/v1` 与 `deepseek/deepseek-v4.1-flash-1214`。
 
 网页的质量选项控制绘图细节，整图没有固定请求次数上限。模型可分批补充构件。已通过的批次保留，同一步连续 3 次无进展暂停。鉴权失败、超时和需确认的条件会直接提示。可选 Token 预算留空或填 0 即不限。每次请求前按服务商已报告的累计输入和输出检查预算，单次请求可能超额，未报告部分无法计入。实际费用以服务商账单为准。
 

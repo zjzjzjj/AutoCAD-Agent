@@ -2,16 +2,16 @@
   box-sizing: border-box;
 }
 :root {
-  --bg: #151922;
-  --field: #1d2330;
-  --edge: #2a3241;
-  --muted: #99a6ba;
-  --ink: #e7ecf6;
-  --accent: #88afff;
-  --blue: #4477ff;
-  --soft: #223456;
+  --bg: #ffffff;
+  --field: #f7f9fc;
+  --edge: #e2e7ee;
+  --muted: #62718a;
+  --ink: #192a42;
+  --accent: #245ac2;
+  --blue: #245fdb;
+  --soft: #eaf1ff;
   --pad: 18px;
-  color-scheme: dark;
+  color-scheme: light;
 }
 [hidden] {
   display: none !important;
@@ -23,7 +23,7 @@ body {
     13px/1.55 'Segoe UI',
     'Microsoft YaHei UI',
     sans-serif;
-  background: #0c1018;
+  background: #f5f7fb;
   color: var(--ink);
   height: 100dvh;
   display: grid;
@@ -35,9 +35,9 @@ textarea,
 select {
   font: inherit;
   color: inherit;
-  border: 1px solid #313949;
+  border: 1px solid #dce3ed;
   background: var(--field);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 0 10px;
   min-width: 0;
   outline: none;
@@ -77,11 +77,11 @@ button {
     border-color 0.15s;
 }
 button:hover {
-  background: #293346;
-  color: white;
+  background: #edf2f9;
+  color: var(--ink);
 }
 button:active {
-  background: #334056;
+  background: #e2eaf6;
 }
 button:disabled:not(.active),
 button[inert] {
@@ -99,8 +99,8 @@ select {
   appearance: none;
   padding-right: 29px;
   background-image:
-    linear-gradient(45deg, transparent 50%, #a5b2ca 50%),
-    linear-gradient(135deg, #a5b2ca 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, #657690 50%),
+    linear-gradient(135deg, #657690 50%, transparent 50%);
   background-size: 4px 4px;
   background-repeat: no-repeat;
   background-position:
@@ -109,21 +109,21 @@ select {
   text-overflow: ellipsis;
 }
 select:hover {
-  background-color: #232c3c;
+  background-color: #eff4fb;
 }
 option {
   background: var(--field);
   color: var(--ink);
 }
 ::placeholder {
-  color: #8793a8;
+  color: #75839a;
 }
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #344055;
+  background: #d0d9e6;
   border-radius: 8px;
 }
 .row,
@@ -171,7 +171,7 @@ footer button,
 #history button {
   background: transparent;
   border: 0;
-  color: #b3bfd1;
+  color: #4e607a;
 }
 .icon,
 .float button {
@@ -180,15 +180,15 @@ footer button,
   padding: 0;
 }
 button:hover:not(:disabled) {
-  border-color: #475876;
+  border-color: #a5b8d2;
 }
 .icon:hover:not(:disabled),
 .subtle:hover,
 .float button:hover:not(:disabled),
 #history button:hover,
 footer button:hover {
-  background: #283245;
-  color: #fff;
+  background: #eff4fc;
+  color: var(--ink);
 }
 button.active,
 #history button.active {
@@ -196,14 +196,14 @@ button.active,
   color: var(--accent);
 }
 .primary {
-  background: linear-gradient(120deg, #4f84ff, #3869ee);
+  background: var(--blue);
   font-weight: 600;
   color: white;
   border: 1px solid #6794ff77;
   box-shadow: 0 2px 7px #052a861c;
 }
 .primary:hover {
-  background: #578aff;
+  background: #194fbc;
 }
 header,
 footer,
@@ -219,14 +219,14 @@ header {
   font-size: 19px;
   font-weight: 650;
   letter-spacing: -0.6px;
-  color: #fff;
+  color: var(--ink);
   gap: 10px;
   white-space: nowrap;
 }
 .slash,
 em {
   height: 20px;
-  border-left: 1px solid #333c4d;
+  border-left: 1px solid #dde4ed;
   margin: 0 8px;
 }
 .project {
@@ -245,8 +245,8 @@ em {
 }
 #revision,
 .count {
-  color: #a9b8ce;
-  background: #262e3d;
+  color: #4e617d;
+  background: #eff3f9;
   padding: 1px 7px;
   border-radius: 5px;
   font:
@@ -254,11 +254,11 @@ em {
     sans-serif;
 }
 #create {
-  background: #212937;
-  border: 1px solid #30394b;
+  background: #ffffff;
+  border: 1px solid #d5dfea;
 }
 #create:hover {
-  background: #2d384d;
+  background: #f0f5ff;
 }
 #connection {
   font-size: 12px;
@@ -276,7 +276,7 @@ em {
   margin: 0 8px 2px 0;
 }
 #connection.ready:before {
-  background: #4bd7aa;
+  background: #0b996e;
   box-shadow: 0 0 0 4px #45d9a312;
 }
 .exports {
@@ -330,7 +330,7 @@ h2 {
   margin-bottom: 13px;
 }
 h2 i {
-  color: #a4b4cb;
+  color: #536581;
 }
 h3 {
   font-size: 13px;
@@ -339,17 +339,17 @@ h3 {
 #upload {
   width: 100%;
   height: 72px;
-  border: 1px dashed #435981;
-  color: #c7daff;
-  background: #1b2539;
+  border: 1px dashed #b3c9ed;
+  color: #234f9d;
+  background: #f5f9ff;
   margin: 1px 0 12px;
   gap: 12px;
   text-align: left;
   font-weight: 600;
 }
 #upload:hover {
-  border-color: #7ca5ff;
-  background: #223251;
+  border-color: #648eda;
+  background: #eaf2ff;
 }
 #upload i svg {
   width: 23px;
@@ -358,7 +358,7 @@ h3 {
 }
 #upload small {
   display: block;
-  color: #92a4c0;
+  color: #647b99;
   font-size: 11px;
   font-weight: 400;
   margin-top: 2px;
@@ -417,10 +417,10 @@ h3 {
   gap: 10px;
   cursor: pointer;
   border-radius: 6px;
-  color: #d0d9e9;
+  color: #344760;
 }
 #layers label:hover {
-  background: #212a3b;
+  background: #f4f7fc;
 }
 #layers label.off {
   opacity: 0.48;
@@ -442,10 +442,10 @@ h3 {
   font:
     12px Consolas,
     monospace;
-  color: #8492a9;
+  color: #697c95;
 }
 #layers i {
-  color: #a1afc4;
+  color: #566d87;
 }
 #layers input {
   position: absolute;
@@ -461,7 +461,7 @@ h3 {
 #params:empty:before {
   content: '暂无图层';
   font-size: 12px;
-  color: #8898b4;
+  color: #596f8c;
   padding: 8px;
 }
 #params:empty:before {
@@ -502,7 +502,7 @@ h3 {
   min-height: 0;
   min-width: 0;
   position: relative;
-  background: radial-gradient(ellipse at 50% 46%, #111b2c, #0c121d 85%);
+  background: radial-gradient(ellipse at 50% 46%, #ffffff, #f4f7fb 85%);
   overflow: hidden;
 }
 canvas {
@@ -514,13 +514,13 @@ canvas {
 }
 .float {
   position: absolute;
-  border: 1px solid #343e50;
+  border: 1px solid #dce3ed;
   padding: 5px;
   gap: 3px;
   border-radius: 10px;
-  background: #1b222ff7;
+  background: #fffffff7;
   box-shadow:
-    0 5px 22px #0003,
+    0 4px 16px #253b6212,
     0 1px 1px #ffffff05 inset;
 }
 #tools {
@@ -548,8 +548,8 @@ canvas {
   height: 18px;
 }
 #tools button[aria-label='删除']:hover {
-  background: #472e3f;
-  color: #ffa1a8;
+  background: #fff0ed;
+  color: #b43833;
 }
 #viewTools {
   bottom: 20px;
@@ -591,20 +591,25 @@ canvas {
   width: 48px;
   height: 48px;
   color: var(--accent);
-  stroke-width: 1.15;
+  stroke-width: 1.25;
+  background: var(--soft);
+  border-radius: 18px;
+  padding: 12px;
+  box-sizing: content-box;
+  margin-bottom: 6px;
 }
 #empty b {
   color: var(--ink);
   font-size: 20px;
 }
 .assistant {
-  background: linear-gradient(150deg, #1e2943 0, transparent 40%), var(--bg);
+  background: var(--bg);
 }
 .assistant h2 {
   font-size: 15px;
 }
 .assistant h2 > i svg {
-  color: #90b4ff;
+  color: #255cca;
   width: 20px;
   height: 20px;
 }
@@ -627,14 +632,14 @@ canvas {
   width: 100%;
   height: 38px;
   padding-left: 36px;
-  background-color: #202836;
+  background-color: #f6f8fc;
   font-weight: 500;
 }
 #remote .row {
   margin: 10px 0;
   font-size: 12px;
   flex-wrap: wrap;
-  color: #aebbcf;
+  color: #566980;
 }
 #budget {
   font-size: 12px;
@@ -648,8 +653,8 @@ canvas {
 }
 .compose {
   margin-top: 12px;
-  border: 1px solid #394863;
-  background: #111723;
+  border: 1px solid #cbd7e8;
+  background: #ffffff;
   border-radius: 10px;
   overflow: hidden;
   padding: 11px;
@@ -676,7 +681,7 @@ kbd {
   font:
     11px 'Segoe UI',
     sans-serif;
-  color: #94a2ba;
+  color: #657691;
 }
 #generate {
   padding: 0 15px;
@@ -693,7 +698,7 @@ kbd {
   height: 26px;
   font-size: 12px;
   border-radius: 15px;
-  color: #c0cde2;
+  color: #47607d;
 }
 #controls {
   margin-top: 12px;
@@ -735,7 +740,7 @@ kbd {
 }
 #params label {
   margin-bottom: 11px;
-  color: #c2ccdd;
+  color: #3e5069;
   overflow-wrap: anywhere;
 }
 #params input {
@@ -746,10 +751,10 @@ kbd {
   height: 32px;
 }
 #params small {
-  color: #deb578;
+  color: #945314;
   font-size: 11px;
   padding: 0 5px;
-  background: #352e28;
+  background: #fff3df;
   white-space: nowrap;
   border-radius: 4px;
 }
@@ -760,13 +765,13 @@ kbd {
 }
 #rebuild,
 #verify {
-  background: #21345a;
-  border: 1px solid #334e81;
-  color: #adcbff;
+  background: #ecf3ff;
+  border: 1px solid #d6e4ff;
+  color: #205bc7;
 }
 #rebuild:hover,
 #verify:hover {
-  background: #284375;
+  background: #deeaff;
 }
 .actions {
   padding-top: 5px;
@@ -777,13 +782,13 @@ kbd {
 }
 #stats .row {
   height: 31px;
-  color: #b8c6da;
+  color: #455b76;
   border-bottom: 1px solid var(--edge);
 }
 #stats b {
   font-family: Consolas;
   font-weight: 400;
-  color: #dfebff;
+  color: #253c58;
 }
 #verify {
   width: 100%;
@@ -797,9 +802,9 @@ kbd {
   color: var(--muted);
 }
 #issues:not(:empty) {
-  color: #e8bd87;
+  color: #8e510a;
   padding: 12px;
-  background: #302920;
+  background: #fff6e6;
   border-radius: 7px;
   line-height: 1.9;
 }
@@ -823,13 +828,13 @@ footer em {
   max-height: 32px;
 }
 #status:before {
-  background: #739ffb;
+  background: #356dd7;
 }
 #status.error {
-  color: #ffae98;
+  color: #ad3527;
 }
 #status.error:before {
-  background: #ff8975;
+  background: #d84b39;
 }
 #coords {
   font-family: Consolas, monospace;
@@ -844,13 +849,13 @@ footer em {
 dialog {
   padding: 24px;
   background: var(--bg);
-  border: 1px solid #394354;
+  border: 1px solid #d7e1ed;
   border-radius: 14px;
   width: min(420px, 95vw);
   color: inherit;
 }
 dialog::backdrop {
-  background: #04080ec4;
+  background: #25385845;
   backdrop-filter: blur(4px);
 }
 dialog input {
@@ -1064,13 +1069,13 @@ dialog .row {
 #toolHint,
 #message {
   position: absolute;
-  background: #242f43;
-  color: #d7e6ff;
-  border: 1px solid #40516c;
+  background: #ffffff;
+  color: #1c365d;
+  border: 1px solid #d9e1ef;
   font-size: 12px;
   padding: 4px 9px;
   border-radius: 6px;
-  box-shadow: 0 4px 16px #03081255;
+  box-shadow: 0 4px 16px #1736531c;
   pointer-events: none;
 }
 #message {
@@ -1086,9 +1091,9 @@ dialog .row {
   pointer-events: auto;
 }
 #message.error {
-  color: #ffc3af;
-  border-color: #754d48;
-  background: #382629;
+  color: #a23420;
+  border-color: #f4beaf;
+  background: #fff4f1;
 }
 .focused main {
   grid-template-columns: minmax(0, 1fr);
@@ -1114,7 +1119,7 @@ dialog .row {
   position: absolute;
   inset: 0;
   overflow: auto;
-  background: #202735;
+  background: #edf1f7;
   padding: 14px;
   display: flex;
 }
@@ -1124,7 +1129,7 @@ dialog .row {
   flex: none;
   margin: auto;
   cursor: zoom-in;
-  box-shadow: 0 3px 15px #0005;
+  box-shadow: 0 3px 15px #1c34521c;
 }
 .paperView #axis,
 .paperView #tools,
@@ -1163,12 +1168,15 @@ dialog .row {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #b2c1d9;
+  color: #50637e;
   font-size: 12px;
+}
+#remote label {
+  justify-content: space-between;
 }
 #tokenCap {
   height: 30px;
-  width: 112px;
+  width: 98px;
 }
 #controls button {
   min-width: 75px;
@@ -1177,14 +1185,14 @@ dialog .row {
   margin-top: 12px;
   display: grid;
   gap: 7px;
-  color: #adc4ee;
+  color: #3a5681;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 #progress progress {
   width: 100%;
   height: 6px;
-  accent-color: #578aff;
+  accent-color: #194fbc;
 }
 #progress summary {
   cursor: pointer;

@@ -65,8 +65,8 @@ function paint() {
       }
       ctx.stroke()
     }
-    grid(size, 'rgba(103,148,203,.075)')
-    grid(size * 5, 'rgba(103,148,203,.09)')
+    grid(size, 'rgba(72,103,147,.075)')
+    grid(size * 5, 'rgba(72,103,147,.09)')
   }
   ctx.translate(ox, oy)
   ctx.scale(zoom, -zoom)
@@ -82,7 +82,7 @@ function paint() {
   if (compare !== '线稿') bitmap(background, compare === '原图' ? 1 : $('alpha').value / 100)
   function draw(s, i) {
     if (hidden.has(s.layer)) return
-    let color = selected.has(i) ? '#ffb45c' : layerColor(s.layer)
+    let color = selected.has(i) ? '#ed6200' : layerColor(s.layer)
     ctx.strokeStyle = ctx.fillStyle = color
     ctx.lineWidth = (s.layer === '标注' ? 0.8 : 1.5) / zoom
     if (s.kind === 'text') {
@@ -105,11 +105,11 @@ function paint() {
   }
   if (compare === '差异') bitmap(difference, 1)
   if (anchor) {
-    ctx.fillStyle = '#efae52'
+    ctx.fillStyle = '#de5600'
     ctx.fillRect(anchor[0] - 3 / zoom, anchor[1] - 3 / zoom, 6 / zoom, 6 / zoom)
   }
   if (drag?.box) {
-    ctx.strokeStyle = '#77dcc4'
+    ctx.strokeStyle = '#1760cf'
     ctx.lineWidth = 1 / zoom
     ctx.strokeRect(...drag.box)
   }

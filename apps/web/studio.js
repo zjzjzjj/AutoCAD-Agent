@@ -48,27 +48,27 @@ function icon(key, el = document.createElement('i')) {
 }
 document.querySelectorAll('[data-icon]').forEach((el) => icon(el.dataset.icon, el))
 const layerColors = {
-  桥面: '#d6e7ff',
-  拱轴: '#44e1c6',
-  标注: '#80b7ff',
-  中心线: '#40c4c4',
-  说明: '#ffc580',
-  投影示意: '#93abd0',
-  图名: '#78e0df',
-  栏杆: '#98b9fc',
-  支承: '#c3d6ff',
-  墩身: '#86d6ff',
-  盖梁: '#c2cfff',
-  承台: '#76e1c9',
-  桩基: '#ffcb91',
-  上部结构: '#a5bfff',
-  支座: '#c7abff',
-  轮廓: '#e2edff',
-  辅助: '#8c9fba',
-  草绘: '#89e5ff',
+  桥面: '#213857',
+  拱轴: '#00796f',
+  标注: '#205fc4',
+  中心线: '#0d8191',
+  说明: '#965314',
+  投影示意: '#667a97',
+  图名: '#124753',
+  栏杆: '#3858a2',
+  支承: '#405376',
+  墩身: '#0c7198',
+  盖梁: '#56539d',
+  承台: '#147968',
+  桩基: '#a15a18',
+  上部结构: '#2a5184',
+  支座: '#7c4aa6',
+  轮廓: '#1f304a',
+  辅助: '#708096',
+  草绘: '#007890',
 }
 function layerColor(layer) {
-  const palette = ['#abc7ff', '#82d9eb', '#b4e2c7', '#dccaff', '#f9dab8', '#bacdee']
+  const palette = ['#304d84', '#156680', '#1a715f', '#714da0', '#995729', '#3c557c']
   let n = 0
   for (const ch of layer) n = (n * 31 + ch.charCodeAt(0)) % palette.length
   return Object.hasOwn(layerColors, layer) ? layerColors[layer] : palette[n]
@@ -654,11 +654,7 @@ const generate = execute(async () => {
   if (!text && !vision) throw Error('请输入绘图需求')
   let args = { text, mode: model ? (vision ? 'vision' : 'cloud') : 'text' }
   if (model) {
-    let caps = await call('capabilities'),
-      host = caps.provider
-    if (model.startsWith('deepseek/')) host = 'api.tokenplus.cn'
-    if (model.startsWith('mimo-')) host = 'api.xiaomimimo.com'
-    if (!host) throw Error('请在模型设置中配置接口')
+    if (model === 'custom' && !(await call('capabilities')).provider) throw Error('请在模型设置中配置接口')
     if (model !== 'custom') args.mimo = model
     if (vision) {
       if (!source) throw Error('请先导入图纸')
@@ -668,17 +664,6 @@ const generate = execute(async () => {
         conversion: design.source.startsWith('原样复刻') ? 'faithful' : 'engineering',
       })
     }
-    if (
-      !confirm(
-        '向 ' +
-          host +
-          ' 发送设计参数、绘图步骤' +
-          (vision ? '、导入页预览' : '') +
-          '和本轮请求？\n' +
-          text,
-      )
-    )
-      return say('已取消')
     await call('projects/' + row.project + '/consent', { consent: true })
   }
   try {
