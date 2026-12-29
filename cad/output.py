@@ -59,11 +59,35 @@ def annotations(doc, d):
 
         u, v, U, V, c, e = dim.v
         h = dim.height
+        if dim.type in ("diameter", "radius", "angle"):
+            style = dict(
+                override={"dimtxt": h, "dimasz": h * 0.65, "dimdec": 3, "dimzin": 8},
+                dxfattribs={"layer": "标注"},
+            )
+            if dim.type == "angle":
+                x0, y0 = dim.vertex
+                p, q = (u, v), (U, V)
+                if (u - x0) * (V - y0) < (v - y0) * (U - x0):
+                    p, q = q, p
+                result = m.add_angular_dim_3p((c, e), dim.vertex, p, q, **style)
+            elif dim.type == "diameter":
+                result = m.add_diameter_dim(
+                    ((u + U) / 2, (v + V) / 2),
+                    radius=dim.value / 2,
+                    location=(c, e),
+                    **style,
+                )
+            else:
+                result = m.add_radius_dim(
+                    (u, v), radius=dim.value, location=(c, e), **style
+                )
+            result.render()
+            continue
         m.add_linear_dim(
             base=(c, e),
             p1=(u, v),
             p2=(U, V),
-            angle=degrees(atan2(V - v, U - u)),
+            angle={"x": 0, "y": 90}.get(dim.type, degrees(atan2(V - v, U - u))),
             override={
                 "dimtxt": h,
                 "dimasz": h * 0.65,

@@ -68,7 +68,8 @@ async def auth(req: Request, call_next):
     if (
         req.method == "GET"
         and req.headers.get("host") == "127.0.0.1:18763"
-        and req.url.path in ("/", "/studio.js", "/board.js", "/studio.css", "/session")
+        and req.url.path
+        in ("/", "/studio.js", "/board.js", "/studio.css", "/session", "/redraw.js")
     ):
         headers = {
             "Cache-Control": "no-store",
@@ -105,6 +106,15 @@ class Project(Model):
 
 
 class Task(Model):
+    reader: (
+        Literal[
+            "custom",
+            "mimo-v2.6-flash",
+            "mimo-v2.6-pro",
+            "deepseek/deepseek-v4.1-flash-1214",
+        ]
+        | None
+    ) = None
     mimo: (
         Literal["mimo-v2.6-flash", "mimo-v2.6-pro", "deepseek/deepseek-v4.1-flash-1214"]
         | None
@@ -115,7 +125,7 @@ class Task(Model):
     text: str = Field("", max_length=8000)
     source: str = ""
     page: int = Field(1, ge=1)
-    conversion: Literal["faithful", "engineering"] = "engineering"
+    conversion: Literal["faithful", "engineering", "smart"] = "engineering"
     budget: Literal["quick", "standard", "deep"] = "standard"
     token_budget: int = Field(0, ge=0)
     mode: Literal[
@@ -205,13 +215,17 @@ def configure(a: cloud.Account):
 @api.get("/capabilities")
 def capabilities():
     provider = ""
+    vision_ready = False
     if (DATA / "account.bin").exists():
         try:
-            provider = urlparse(cloud.load_account(DATA / "account.bin").url).hostname
+            cfg = cloud.load_account(DATA / "account.bin")
+            provider = urlparse(cfg.url).hostname
+            vision_ready = bool(cfg.vision.strip())
         except Exception:
             pass
     return dict(
-        version="0.3",
+        version="0.5",
+        vision_ready=vision_ready,
         provider=provider,
         tokenplus_ready=(DATA / "tokenplus.bin").exists(),
         mimo_ready=bool(os.getenv("OPENAI_API_KEY", "").strip()),
@@ -258,13 +272,16 @@ def input_file(t):
 def image(t):
     return (
         DATA
-        / f"{t.source}-{t.page}{'-trace' if t.conversion == 'faithful' else ''}.png"
+        / f"{t.source}-{t.page}{'-smart' if t.conversion == 'smart' else '-trace' if t.conversion == 'faithful' else ''}.png"
     )
 
 
 @api.get("/image/{source}/{page}")
-def overlay(source: uuid.UUID, page: int, trace: bool = False):
-    return FileResponse(DATA / f"{source.hex}-{page}{'-trace' if trace else ''}.png")
+def overlay(source: uuid.UUID, page: int, trace: bool = False, smart: bool = False):
+    return FileResponse(
+        DATA
+        / f"{source.hex}-{page}{'-smart' if smart else '-trace' if trace else ''}.png"
+    )
 
 
 @api.get("/comparison/{project}/{revision}")
@@ -278,7 +295,11 @@ def compare_image(project: str, revision: int):
         revision=revision,
         source=source,
         page=int(no),
-        conversion="faithful" if d.source.startswith("原样复刻") else "engineering",
+        conversion="smart"
+        if d.source.startswith("智能重绘")
+        else "faithful"
+        if d.source.startswith("原样复刻")
+        else "engineering",
     )
     input_file(t)
     return Response(comparison(d, image(t)), media_type="image/png")
@@ -294,6 +315,8 @@ def scaled(old, ratio):
         ]
     for dimension in old.dimensions:
         dimension.v = [v * ratio for v in dimension.v]
+        if dimension.vertex:
+            dimension.vertex = tuple(v * ratio for v in dimension.vertex)
         dimension.height *= ratio
     old.params = {k: v * ratio if k != "count" else v for k, v in old.params.items()}
     old.overlay = [v * ratio for v in old.overlay]
@@ -309,6 +332,8 @@ def propose(t, old, checkpoint=None):
         return Design.model_validate(present(t.project, t.restore)["design"])
     if t.mode == "import":
         with file_lock:
+            if t.conversion == "smart":
+                raise ValueError("智能重绘请使用原生任务接口")
             reader = read_faithful if t.conversion == "faithful" else read
             d = reader(input_file(t), t.page, image(t))
             d.source += f" | {t.source}/{t.page}"

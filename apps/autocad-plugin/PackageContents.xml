@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" Name="CAD Agent" AppVersion="0.3.0" ProductCode="{854B5512-EE2A-4828-AAA8-CC44E5445A46}" UpgradeCode="{FF6BEDA5-806C-4D5D-9238-297E514AAF84}">
+<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="AutoCAD" Name="CAD Agent" AppVersion="0.5.0" ProductCode="{854B5512-EE2A-4828-AAA8-CC44E5445A46}" UpgradeCode="{FF6BEDA5-806C-4D5D-9238-297E514AAF84}">
   <CompanyDetails Name="CAD Agent"/>
   <Components>
     <RuntimeRequirements OS="Win64" Platform="AutoCAD" SeriesMin="R25.1" SeriesMax="R25.1"/>

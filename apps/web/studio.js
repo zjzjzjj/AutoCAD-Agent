@@ -337,7 +337,13 @@ async function update(r, record = true) {
     $('page').value = page
     background = await createImageBitmap(
       await call(
-        'image/' + id + (design.source.startsWith('原样复刻') ? '?trace=true' : ''),
+        'image/' +
+          id +
+          (design.source.startsWith('智能重绘')
+            ? '?smart=true'
+            : design.source.startsWith('原样复刻')
+              ? '?trace=true'
+              : ''),
         null,
         true,
       ),
@@ -345,6 +351,7 @@ async function update(r, record = true) {
     $('overlay').hidden = false
     paint()
   }
+  $('redrawOriginal').hidden = !source
   await syncNative()
   say('R' + r.revision + ' 已保存  ·  滚轮缩放，中键平移，Ctrl 多选')
 }
@@ -433,6 +440,11 @@ function showModel() {
 }
 async function syncNative() {
   const meta = await call(drawingPath() + '/sheets')
+  $('openReview').hidden = !meta.redraw
+  $('openReview').onclick = execute(async () => {
+    const revised = await reviewRedraw(meta.redraw, call, () => authorizePage())
+    if (revised) await track(revised, true)
+  })
   $('layouts').replaceChildren(
     ...meta.sheets.map((s, i) => new Option(s.name + ' · ' + s.paper, i)),
     new Option('模型空间 · 测量与对比', -1),
@@ -497,6 +509,7 @@ $('referenceFile').onclick = async () => {
 $('pause').onclick = async () => {
   try {
     if (task?.state !== 'paused') return await action('pause')
+    if (task.smart) await authorizePage()
     if (task.reason === 'component') return retryPart(task.components.find((p) => p.state === 'failed'))
     if (task.migrate) {
       if (task.cloud) await call('projects/' + row.project + '/consent', { consent: true })
@@ -711,7 +724,8 @@ async function track(initial, record) {
       $('log').scrollTop = $('log').scrollHeight
     }
     if (task.state === 'review') {
-      await reviewInput(id)
+      if (task.reason === 'dimensions') await reviewRedraw(id, call, () => authorizePage())
+      else await reviewInput(id)
       continue
     }
     if (task.state === 'done' || task.state === 'cancelled') break
@@ -766,7 +780,11 @@ const generate = execute(async () => {
       Object.assign(args, {
         source,
         page: Number($('page').value),
-        conversion: design.source.startsWith('原样复刻') ? 'faithful' : 'engineering',
+        conversion: design.source.startsWith('智能重绘')
+          ? 'smart'
+          : design.source.startsWith('原样复刻')
+            ? 'faithful'
+            : 'engineering',
       })
     }
     await call('projects/' + row.project + '/consent', { consent: true })
@@ -790,17 +808,45 @@ for (let [title, value] of [
     $('prompt').value = value
     $('prompt').focus()
   })
+const authorizePage = () => call('projects/' + row.project + '/consent', { consent: true })
+$('conversion').onchange = () => {
+  $('readerBox').hidden = $('conversion').value !== 'smart'
+}
+$('reader').value = localStorage.getItem('cadReader') || 'deepseek/deepseek-v4.1-flash-1214'
+$('reader').onchange = () => localStorage.setItem('cadReader', $('reader').value)
+async function reconstructPage(fileId, conversion) {
+  const smart = conversion === 'smart'
+  if (smart) {
+    const caps = await call('capabilities')
+    const reader = $('reader').value
+    if (reader === 'custom' && !caps.vision_ready) throw Error('请先在模型设置中保存自定义视觉模型 ID')
+    if (reader.startsWith('mimo-') && !caps.mimo_ready)
+      throw Error('未配置 MiMo，请选择已配置的读图模型')
+    if (reader.startsWith('deepseek/') && !caps.tokenplus_ready)
+      throw Error('未配置 TokenPlus，请选择已配置的读图模型')
+  }
+  if (smart) await authorizePage()
+  try {
+    const success = await submit({
+      mode: 'import',
+      reader: smart ? $('reader').value : null,
+      text: smart ? $('prompt').value.trim() : '',
+      source: fileId,
+      page: Number($('page').value),
+      conversion,
+    })
+    if (success && smart) $('prompt').value = ''
+  } finally {
+    if (smart) await call('projects/' + row.project + '/consent', { consent: false })
+  }
+}
+bind('redrawOriginal', () => reconstructPage(source, 'smart'))
 const importFile = execute(async (file) => {
   if (!file) return
   let form = new FormData()
   form.append('file', file)
   let src = await call('imports?project=' + row.project, form)
-  await submit({
-    mode: 'import',
-    source: src.source,
-    page: Number($('page').value),
-    conversion: $('conversion').value,
-  })
+  await reconstructPage(src.source, $('conversion').value)
 })
 $('upload').onclick = () => $('file').click()
 $('file').onchange = (e) => {

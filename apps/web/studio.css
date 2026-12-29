@@ -1321,3 +1321,145 @@ dialog .row {
   height: 28px;
   background: white;
 }
+#readerBox {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  color: var(--muted);
+}
+#readerBox select,
+#openReview {
+  width: 100%;
+  font-size: 12px;
+}
+#openReview {
+  margin-top: 8px;
+}
+#redraw {
+  padding: 0;
+  width: min(1480px, 96vw);
+  height: 90dvh;
+  overflow: hidden;
+}
+#redraw[open] {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+.rdTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 12px;
+  color: var(--muted);
+}
+.rdTop button {
+  white-space: nowrap;
+}
+#rdMain {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 388px;
+}
+#rdSide,
+#rdView {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--edge);
+}
+#rdView {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: #f6f9fc;
+  border-right: 1px solid var(--edge);
+}
+#rdCanvas {
+  position: static;
+  min-height: 0;
+  cursor: crosshair;
+}
+#rdFacts,
+#rdIssues {
+  padding: 12px 16px;
+  font-size: 12px;
+  color: #46607d;
+  background: #edf4ff;
+  white-space: pre-line;
+}
+#rdIssues {
+  max-height: 16vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#rdList {
+  overflow: auto;
+  grid-row: 3;
+}
+.rdDim {
+  display: grid;
+  grid-template-columns: 76px 68px 1fr 64px;
+  padding: 8px 10px;
+  align-items: center;
+  gap: 5px 8px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 12px;
+}
+.rdDim.selected {
+  background: #eff5ff;
+  box-shadow: inset 3px 0 #2f63ee;
+}
+#redraw button,
+#redraw select,
+#redraw input {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  margin: 0;
+}
+.rdSources {
+  grid-column:1/-1;
+  color:#96470d;
+}
+.rdDim details {
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+.rdDim summary {
+  cursor: pointer;
+}
+.rdDim select {
+  max-width: 78px;
+}
+.rdWarn,
+#rdStatus {
+  color: #9a5012;
+}
+#rdStatus {
+  max-height: 65px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 970px) {
+  #rdHint,
+  #rdModel {
+    display: none;
+  }
+}
+@media (max-width: 790px) {
+  #rdMain {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .rdTop {
+    padding: 5px;
+    flex-wrap: wrap;
+  }
+  #rdIssues {
+    max-height: 9vh;
+  }
+  #rdFacts {
+    padding: 4px;
+  }
+}

@@ -45,7 +45,7 @@ public sealed class DrawingBridge : IExtensionApplication
         try{
             if(Environment.TickCount64>=next){
                 next=Environment.TickCount64+2000;
-                Send(Path.Combine(Root,pid+".alive"),new JsonObject{{"version",4},{"pid",pid}});
+                Send(Path.Combine(Root,pid+".alive"),new JsonObject{{"version",5},{"pid",pid}});
             }
             if(!File.Exists(request))return;
             var current=Acad.DocumentManager.MdiActiveDocument;

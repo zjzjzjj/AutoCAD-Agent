@@ -87,12 +87,22 @@ def bounds(items):
 
 
 class Dimension(Model):
+    type: Literal["aligned", "x", "y", "diameter", "radius", "angle"] = "aligned"
+    vertex: tuple[float, float] | None = None
     v: list[float] = Field(min_length=6, max_length=6)
     height: float = Field(gt=0)
     view: str
 
     @property
     def value(self):
+        if self.type == "x":
+            return abs(self.v[2] - self.v[0])
+        if self.type == "y":
+            return abs(self.v[3] - self.v[1])
+        if self.type == "angle":
+            u, w = self.vertex
+            a, b = [math.atan2(self.v[i + 1] - w, self.v[i] - u) for i in (0, 2)]
+            return abs(math.degrees(math.remainder(a - b, 2 * math.pi)))
         return math.dist(self.v[:2], self.v[2:4])
 
 

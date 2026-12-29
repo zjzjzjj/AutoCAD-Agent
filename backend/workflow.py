@@ -19,8 +19,8 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 from win32com.shell import shell, shellcon
 
-from backend import components, native
-from cad.design import Design, Model
+from backend import components, native, reconstruction
+from cad.design import Design, Model, Dimension
 from cad.intent import validate
 from cad.output import checks
 from cad.sheets import build_plan, detail
@@ -83,8 +83,10 @@ def check_reply(plan, indices, data):
     for n in rows:
         item = plan["entries"][n["i"]]
         if "kind" not in item:
-            x, y, X, Y, *_ = item["v"]
-            if abs(n["measurement"] - ((X - x) ** 2 + (Y - y) ** 2) ** 0.5) > 0.001:
+            target = Dimension.model_validate(
+                {k: v for k, v in item.items() if k != "weight"}
+            )
+            if abs(n["measurement"] - target.value) > 0.001:
                 raise ValueError("尺寸回读不一致")
 
 
@@ -104,7 +106,10 @@ class Meter:
         if cap and u["input_tokens"] + u["output_tokens"] >= cap:
             raise Hold("已达自选 Token 预算，请提高预算后继续")
         u["calls"] += 1
-        self.notify(f"模型请求 {u['calls']} · 设计与校核")
+        self.notify(
+            f"模型请求 {u['calls']} · "
+            + ("读图与复核" if "reconstruction" in self.j else "设计与校核")
+        )
 
     def tokens(self, u):
         for src, k in [
@@ -222,7 +227,8 @@ def install_v3(app, svc):
         }
 
         result["components"] = components.summary(j)
-        result["cloud"] = j["request"]["mode"] in ("cloud", "vision")
+        result["smart"] = j["request"].get("conversion") == "smart"
+        result["cloud"] = result["smart"] or j["request"]["mode"] in ("cloud", "vision")
         result["migrate"] = (
             not j["step"]
             and "strategy" not in j
@@ -285,7 +291,16 @@ def install_v3(app, svc):
                     )
                     if a:
                         j["assembly"] = a
-                if j.get("assembly"):
+                if t.mode == "import" and t.conversion == "smart":
+                    if not sql("SELECT consent FROM project WHERE id=?", pid)[0][0]:
+                        raise Hold("请重新授权识别当前页")
+                    design = reconstruction.read(svc, j, t, Meter(j, notify), notify)
+                    if design is None:
+                        j["reason"] = "dimensions"
+                        store(j, "review", "请核对标注与图形的对应关系")
+                        return
+                    j.update(confirmed=True, reason="")
+                elif j.get("assembly"):
                     design, part = components.advance(
                         j, t, svc.DATA / "account.bin", Meter(j, notify), notify
                     )
@@ -406,6 +421,8 @@ def install_v3(app, svc):
             native.wait(peer, stop)
             j["peer"] = peer
             j["protocol"] = native.protocols().get(peer, 3)
+            if design.source.startswith("智能重绘") and j["protocol"] < 5:
+                raise Hold("智能重绘需新版插件，请保存工作并重启 AutoCAD 2026")
             if not j.get("fork"):
                 prior = output(pid, t.revision)
                 if prior:
@@ -494,6 +511,14 @@ def install_v3(app, svc):
             notify("核对打印结果与文件版本", "verifying")
             for sheet in plan["sheets"]:
                 render(sheet)
+            if "reconstruction" in j:
+                notify("对比原图与 AutoCAD 打印结果", "verifying")
+                if sql("SELECT consent FROM project WHERE id=?", pid)[0][0]:
+                    reconstruction.audit(svc, t, j, Meter(j, notify))
+                else:
+                    j["reconstruction"]["audit"] = ["授权已关闭，未视觉复核"]
+                design.usage = j["usage"].copy()
+                design.review.extend(j["reconstruction"]["audit"])
             if not file.read_bytes().startswith(b"AC10"):
                 raise Hold("DWG 文件无效")
             with lock, closing(sqlite3.connect(svc.DB)) as c, c:
@@ -522,7 +547,12 @@ def install_v3(app, svc):
                 )
                 j.update(
                     state="done",
-                    message=f"已保存并回读 {file.name}",
+                    message=f"已保存并回读 {file.name}"
+                    + (
+                        " · 视觉复核有待确认项"
+                        if j.get("reconstruction", {}).get("audit")
+                        else ""
+                    ),
                     elapsed=elapsed + round(time.monotonic() - timer, 2),
                 )
                 c.execute(
@@ -566,7 +596,15 @@ def install_v3(app, svc):
                 for stage in j["stages"][: j["step"]]
                 for i in stage.get("indices", [])
             }
-            if "keys" in j["plan"]:
+            if d.source.startswith("智能重绘"):
+                entries = j["plan"]["entries"]
+                loops = {entries[i].get("uid") for i in order}
+                order = {i for i, s in enumerate(d.items) if s.uid in loops} | {
+                    len(d.items) + i - (len(entries) - len(d.dimensions))
+                    for i in order
+                    if "kind" not in entries[i]
+                }
+            elif "keys" in j["plan"]:
                 order = {
                     int(k[1:]) + (len(d.items) if k[0] == "d" else 0)
                     for k in (j["plan"]["keys"][n] for n in order)
@@ -604,13 +642,16 @@ def install_v3(app, svc):
 
     @router.post("/tasks")
     def submit(t: svc.Task):
+        return enqueue(t)
+
+    def enqueue(t, rec=None):
         with lock:
             op = t.operation
             if not re.fullmatch("[0-9a-f]{32}", op) or t.mode == "edit":
                 raise ValueError("无效任务")
             if sql("SELECT 1 FROM native_jobs WHERE id=?", op):
                 j = get(op)
-                if j["request"] != t.model_dump():
+                if svc.Task.model_validate(j["request"]) != t:
                     raise HTTPException(409, "任务号重复")
                 return status(j)
             if svc.present(t.project)["revision"] != t.revision:
@@ -641,6 +682,8 @@ def install_v3(app, svc):
                     "failed": 0,
                 },
             }
+            if rec is not None:
+                j["reconstruction"] = rec
             store(j, "queued", "任务已排队")
             executor.submit(work, op)
             return status(j)
@@ -668,6 +711,8 @@ def install_v3(app, svc):
                 return status(j)
             if not idle:
                 raise HTTPException(409, "任务已经在执行")
+            if j["state"] == "review" and j["reason"] == "dimensions":
+                raise HTTPException(409, "请在尺寸复核面板继续")
             if a.token_budget is not None:
                 j["budget"] = a.token_budget
             if j.get("reason") == "component":
@@ -703,6 +748,69 @@ def install_v3(app, svc):
             executor.submit(work, op)
             return status(j)
 
+    @app.get("/api/v4/reconstruction/{op}")
+    def inspect_redraw(op: str):
+        j = get(op)
+        r = j.get("reconstruction")
+        if not r or "rows" not in r:
+            raise HTTPException(409, "尚无识别结果")
+        return {
+            **{
+                k: v
+                for k, v in r.items()
+                if k not in ("raw", "past", "future", "values", "evidence")
+            },
+            "state": j["state"],
+            "can_generate": reconstruction.deliverable(r),
+            "evidence": {
+                k: r["evidence"].get(k)
+                for k in (
+                    "width",
+                    "height",
+                    "rulers",
+                    "pdf_objects",
+                    "pdf_labels",
+                    "pdf_images",
+                    "ocr",
+                )
+            },
+            "readings": r.get("values", []),
+            "original_dims": r.get("raw", {}).get("dims", []),
+            "verified_entities": [
+                {k: entity.get(k) for k in ("i", "handle", "measurement")}
+                for entity in j.get("receipt", {}).get("readback", [])
+            ],
+            "undo": bool(r["past"]),
+            "redo": bool(r["future"]),
+        }
+
+    @app.post("/api/v4/reconstruction/{op}")
+    def change_redraw(op: str, a: reconstruction.Change):
+        with lock:
+            j = get(op)
+            rec = j.get("reconstruction")
+            if not rec or a.version != rec["version"]:
+                raise HTTPException(409, "读图版本已更新")
+            if a.action == "reopen" and j["state"] == "done":
+                t = svc.Task.model_validate(j["request"])
+                if svc.present(t.project)["revision"] != t.revision + 1:
+                    raise HTTPException(409, "请先刷新当前版本")
+                t.revision += 1
+                t.operation = uuid.uuid4().hex
+                rec.update(manual=True, version=rec["version"] + 1)
+                for key in ("approval", "audit", "readback"):
+                    rec.pop(key, None)
+                return enqueue(t, rec)
+            if j["state"] != "review" or j["reason"] != "dimensions":
+                raise HTTPException(409, "任务已离开复核阶段")
+            reconstruction.edit(rec, a)
+            if a.action in ("reread", "generate", "reference"):
+                store(j, "queued", "继续智能重绘")
+                executor.submit(work, op)
+            else:
+                store(j, "review", "已重新计算尺寸和轮廓")
+            return status(j)
+
     @router.get("/drawings/{pid}/sheets")
     def drawing(pid: str):
         result = output(pid)
@@ -712,6 +820,9 @@ def install_v3(app, svc):
             svc.present(pid)["revision"],
         )
         return {
+            "redraw": records[0][0]
+            if records and get(records[0][0]).get("reconstruction")
+            else None,
             "components": components.summary(get(records[0][0])) if records else [],
             "active": active(pid),
             "folder": str(folder(pid)),

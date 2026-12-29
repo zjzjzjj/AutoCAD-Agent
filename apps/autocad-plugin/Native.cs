@@ -11,6 +11,7 @@ using Autodesk.AutoCAD.Runtime;
 using Acad = Autodesk.AutoCAD.ApplicationServices.Core.Application;
 using Arc = Autodesk.AutoCAD.DatabaseServices.Arc;
 using Line = Autodesk.AutoCAD.DatabaseServices.Line;
+using Polyline = Autodesk.AutoCAD.DatabaseServices.Polyline;
 using Circle = Autodesk.AutoCAD.DatabaseServices.Circle;
 using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;
 using Exception = System.Exception;
@@ -49,26 +50,48 @@ sealed class NativePlan
             || Convert.ToInt32(Acad.GetSystemVariable("DBMOD"))!=mod || !Doc.Database.TileMode)
             throw new InvalidOperationException("当前文档、空间或状态已变化，请在原图重新生成预览。");
     }
+    static Polyline Loop(double[] v)
+    {
+        var path = new Polyline(v.Length / 2);
+        for(int i=0; i<v.Length; i+=2)
+            path.AddVertexAt(i/2,new Point2d(v[i],v[i+1]),0,0,0);
+        path.Closed=true;
+        return path;
+    }
+    static Point3d Vertex(JsonNode n) => new((double)n["vertex"]![0]!, (double)n["vertex"]![1]!, 0);
+    static Dimension Measure(JsonNode n,double[] v, Database db)
+    {
+        return n["type"]?.ToString() switch {
+            "x" => new RotatedDimension(0,Point(v),Point(v,2),Point(v,4),"",db.Dimstyle),
+            "y" => new RotatedDimension(Math.PI/2,Point(v),Point(v,2),Point(v,4),"",db.Dimstyle),
+            "angle" => new Point3AngularDimension(Vertex(n),Point(v),Point(v,2),Point(v,4),"",db.Dimstyle),
+            "radius" => new RadialDimension(Point(v),Point(v,2),0,"",db.Dimstyle) {TextPosition=Point(v,4)},
+            "diameter" => new DiametricDimension(Point(v),Point(v,2),0,"",db.Dimstyle) {TextPosition=Point(v,4)},
+            _ => new AlignedDimension(Point(v),Point(v,2),Point(v,4),"",db.Dimstyle)
+        };
+    }
     internal static Entity Build(JsonNode n, Database db)
     {
         var v=Values(n);
         if (v.Any(x=>!double.IsFinite(x) || Math.Abs(x)>1e8)) throw new InvalidOperationException("坐标超限");
         Entity e = n["kind"]?.ToString() switch
         {
+            "polyline" when v.Length>=6 && v.Length%2==0 => Loop(v),
             "line" => new Line(Point(v),Point(v,2)),
             "arc" => new Arc(Point(v),v[2],Radians(v[3]),Radians(v[4])),
             "circle" => new Circle(Point(v),Vector3d.ZAxis,v[2]),
             "text" => new DBText { Position=Point(v), Height=v[2], TextString=n["text"]!.ToString(), Rotation=Radians((double)n["rotation"]!) },
-            null when v.Length==6 => new AlignedDimension(Point(v),Point(v,2),Point(v,4),"",db.Dimstyle),
+            null when v.Length==6 => Measure(n,v,db),
             _ => throw new InvalidOperationException("不支持的图元")
         };
         e.SetDatabaseDefaults(db);
-        if (e is AlignedDimension dim)
+        if (e is Dimension dim)
         {
             double h=(double)n["height"]!;
             dim.Dimscale=1;dim.Dimtxt=h;dim.Dimasz=h*.65;dim.Dimexe=h*.4;dim.Dimexo=h*.2;
             dim.Dimgap=h*.32;dim.Dimtad=1;dim.Dimlfac=1;dim.Dimdec=3;dim.Dimzin=8;
         }
+        if(n["weight"]!=null) e.LineWeight=(LineWeight)(int)n["weight"]!;
         return e;
     }
     internal static double Check(Entity e,JsonNode item)
@@ -77,6 +100,12 @@ sealed class NativePlan
         bool Near(Point3d p,int i=0)=>p.DistanceTo(Point(v,i))<.001;
         bool ok=(item["kind"]?.ToString(),e) switch
         {
+            ("polyline",Polyline p) => p.Closed && p.NumberOfVertices*2==v.Length &&
+                Enumerable.Range(0,p.NumberOfVertices).All(i=>Near(p.GetPoint3dAt(i),i*2) && Same(p.GetBulgeAt(i),0)),
+            (null,RotatedDimension d) => Near(d.XLine1Point) && Near(d.XLine2Point,2) && Angle(d.Rotation,item["type"]?.ToString()=="y"?Math.PI/2:0),
+            (null,Point3AngularDimension d) => d.CenterPoint.DistanceTo(Vertex(item))<.001 && Near(d.XLine1Point) && Near(d.XLine2Point,2),
+            (null,DiametricDimension d) => Near(d.ChordPoint) && Near(d.FarChordPoint,2),
+            (null,RadialDimension d) => Near(d.Center) && Near(d.ChordPoint,2),
             ("line",Line l) => Near(l.StartPoint) && Near(l.EndPoint,2),
             ("arc",Arc a) => Near(a.Center) && Same(a.Radius,v[2]) && Angle(a.StartAngle,Radians(v[3])) && Angle(a.EndAngle,Radians(v[4])),
             ("circle",Circle c) => Near(c.Center) && Same(c.Radius,v[2]),
@@ -85,8 +114,10 @@ sealed class NativePlan
                 && Same(d.Measurement,Point(v).DistanceTo(Point(v,2))) && Same(d.Dimlfac,1),
             _=>false
         };
+        if(e is Dimension dim && (dim.DimensionText is not ("" or "<>" or null) || !Same(dim.Dimlfac,1))) ok=false;
         if (!ok || e.Layer!=Layer(item)) throw new InvalidOperationException("图元已变更或实测不一致，句柄 "+e.Handle);
-        return e is AlignedDimension dimension ? dimension.Measurement : 0;
+        return e is Point3AngularDimension angle ? angle.Measurement*180/Math.PI :
+            e is Dimension dimension ? dimension.Measurement : 0;
     }
     static double[] Verify(Transaction tr,Binding drawing)
     {
@@ -99,7 +130,7 @@ sealed class NativePlan
             if (!id.IsValid || id.IsErased) throw new InvalidOperationException("原图元已删除，停止写入");
             var entity=(Entity)tr.GetObject(id,OpenMode.ForRead);
             var value=Check(entity,rows[i]);
-            if(entity is AlignedDimension)dims.Add(value);
+            if(entity is Dimension)dims.Add(value);
         }
         return dims.ToArray();
     }

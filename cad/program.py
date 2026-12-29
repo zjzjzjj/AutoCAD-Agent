@@ -358,7 +358,32 @@ def guides(d):
     for dim in d.dimensions:
         x, y, X, Y, a, b = dim.v
         h = dim.height
+        if dim.type in ("angle", "radius", "diameter"):
+            import math as geo
+
+            if dim.type == "angle":
+                i, j = dim.vertex
+                angles = [
+                    geo.degrees(geo.atan2(q - j, p - i)) for p, q in [(x, y), (X, Y)]
+                ]
+                if (angles[1] - angles[0]) % 360 > 180:
+                    angles.reverse()
+                yield Shape(
+                    kind="arc",
+                    layer="标注",
+                    v=[i, j, max(h, geo.hypot(a - i, b - j)), *angles],
+                )
+                label = f"{dim.value:.6g}°"
+            else:
+                yield Shape(kind="line", layer="标注", v=[x, y, X, Y])
+                label = ("Ø" if dim.type == "diameter" else "R") + f"{dim.value:.6g}"
+            yield Shape(kind="text", layer="标注", v=[a, b, h], text=label)
+            continue
         u, v = (X - x) / dim.value, (Y - y) / dim.value
+        if dim.type == "x":
+            u, v = 1, 0
+        if dim.type == "y":
+            u, v = 0, 1
         off = (b - y) * u - (a - x) * v
         l, m, r, n = x - v * off, y + u * off, X - v * off, Y + u * off
         for coords in [[x, y, l, m], [X, Y, r, n], [l, m, r, n]] + [

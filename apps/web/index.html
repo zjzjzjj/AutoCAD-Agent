@@ -3,9 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light" />
     <title>CAD Agent · 绘图工作台</title>
     <link rel="stylesheet" href="/studio.css" />
+    <script defer src="/redraw.js"></script>
     <script defer src="/studio.js"></script>
     <script defer src="/board.js"></script>
   </head>
@@ -59,13 +60,31 @@
           <input hidden type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff" />
           <div class="row">
             <select id="conversion" aria-label="转换方式">
+              <option value="smart" selected>智能重绘</option>
               <option value="faithful">原样复刻</option>
-              <option value="engineering">工程重建</option>
+              <option value="engineering">传统几何提取</option>
             </select>
             <label class="page"
               >第<input type="number" min="1" value="1" id="page" aria-label="导入页码" />页</label
             >
           </div>
+          <div id="readerBox">
+            <select id="reader" aria-label="读图模型">
+              <option value="deepseek/deepseek-v4.1-flash-1214">读图 · DeepSeek V4.1 Flash 1214</option>
+              <option value="mimo-v2.6-flash">读图 · MiMo V2.6 Flash</option>
+              <option value="mimo-v2.6-pro">读图 · MiMo V2.6 Pro</option>
+              <option value="custom">读图 · 自定义视觉模型</option>
+            </select>
+            <small>导入即发送选定页、标注局部、输入框要求及出图预览给读图模型</small>
+            <button
+              id="redrawOriginal"
+              hidden
+              title="读取当前项目的源文件，按选定页重新识别并另存新版本"
+            >
+              用原图智能重绘
+            </button>
+          </div>
+          <button id="openReview" hidden>核对尺寸与原图</button>
           <div id="overlay" hidden>
             <h3>参考底图</h3>
             <div class="row" id="compare"></div>
@@ -249,6 +268,42 @@
           ><button value="reference" class="primary">确认并绘制</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="redraw">
+      <div class="rdTop">
+        <h2>智能重绘</h2>
+        <span id="rdModel"></span><span class="space"></span> <button id="rdReport">下载复核记录</button
+        ><button id="rdClose">取消任务</button>
+      </div>
+      <div id="rdMain">
+        <div id="rdView">
+          <div class="rdTop">
+            <select id="rdMode" aria-label="图形对比方式">
+              <option>并排对比</option>
+              <option>叠加</option>
+              <option>原图</option>
+              <option>重绘</option>
+            </select>
+            <button id="rdFit">适应窗口</button><button id="rdBox">框选复读</button>
+            <span id="rdHint">滚轮缩放 · 拖动平移</span>
+          </div>
+          <canvas id="rdCanvas"></canvas>
+          <div id="rdFacts"></div>
+        </div>
+        <div id="rdSide">
+          <div id="rdIssues"></div>
+          <div class="rdTop" id="rdTools">
+            <button id="rdAdd">补尺寸</button><button id="rdUndo">撤销</button
+            ><button id="rdRedo">重做</button>
+            <button id="rdSolve">重新计算</button>
+          </div>
+          <div id="rdList"></div>
+        </div>
+      </div>
+      <div class="rdTop">
+        <span id="rdStatus"></span><span class="space"></span>
+        <button id="rdReference">先画参考图</button><button class="primary" id="rdGo">生成 DWG</button>
+      </div>
     </dialog>
     <dialog id="config">
       <form id="account">

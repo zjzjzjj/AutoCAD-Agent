@@ -106,7 +106,7 @@ def dash(obj, paths, scale):
     return result
 
 
-def page_geometry(page):
+def page_geometry(page, *, include_images=True):
     x0, y0, x1, y1 = page.get_bbox()
     angle = page.get_rotation()
     w, h = page.get_size()
@@ -173,6 +173,8 @@ def page_geometry(page):
                 notes.append("超长文字存在截断")
         elif obj.type == raw.FPDF_PAGEOBJ_IMAGE:
             images += 1
+            if not include_images:
+                continue
             try:
                 bitmap = obj.get_bitmap()
                 im = bitmap.to_numpy().copy()

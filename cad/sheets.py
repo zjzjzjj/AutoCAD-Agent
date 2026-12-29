@@ -310,6 +310,20 @@ def build_plan(d, project, pid, rev, out, keep=False, company=""):
         d, project, pid[:8].upper(), rev, out, keep, company
     )
     entries = [s.model_dump() for s in [*d.items, *d.dimensions]]
+    if d.source.startswith("智能重绘"):
+        merged = []
+        for i, item in enumerate(entries):
+            if "kind" not in item:
+                merged.append(dict(item, weight=18))
+            elif item["uid"].startswith("loop-"):
+                if not merged or merged[-1].get("uid") != item["uid"]:
+                    merged.append(dict(item, kind="polyline", v=[], weight=50))
+                merged[-1]["v"].extend(item["v"][:2])
+            else:
+                merged.append(
+                    dict(item, weight=18 if item["layer"] in ("中心线", "说明") else 50)
+                )
+        entries = merged
     groups = {}
     for i, item in enumerate(entries):
         label = "尺寸标注" if "kind" not in item else item.get("view") or "主体图形"

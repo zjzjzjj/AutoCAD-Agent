@@ -36,7 +36,7 @@ def protocols():
         try:
             if time.time() - path.stat().st_mtime < 10:
                 info = unpack(path)
-                if info["pid"] == path.stem and info["version"] in (3, 4):
+                if info["pid"] == path.stem and info["version"] in (3, 4, 5):
                     peers[path.stem] = info["version"]
         except Exception:
             continue
@@ -75,7 +75,7 @@ def start():
 
 
 def wait(pid, check=lambda: None):
-    for _ in range(180):
+    for _ in range(360):
         if pid in connected():
             return
         check()
