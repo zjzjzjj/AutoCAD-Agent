@@ -45,7 +45,7 @@ public sealed class DrawingBridge : IExtensionApplication
         try{
             if(Environment.TickCount64>=next){
                 next=Environment.TickCount64+2000;
-                Send(Path.Combine(Root,pid+".alive"),new JsonObject{{"version",3},{"pid",pid}});
+                Send(Path.Combine(Root,pid+".alive"),new JsonObject{{"version",4},{"pid",pid}});
             }
             if(!File.Exists(request))return;
             var current=Acad.DocumentManager.MdiActiveDocument;
@@ -114,7 +114,11 @@ public sealed class DrawingBridge : IExtensionApplication
             temp.ReadDwgFile(path,FileOpenMode.OpenForReadAndAllShare,false,"");
             temp.CloseInput(true);
             CheckStamp(temp,op,(int)job["step"]!);
-            return new JsonObject{{"step",(int)job["step"]!}};
+            var expected=job["committed"]?.AsArray()??new JsonArray();
+            using var verify=temp.TransactionManager.StartTransaction();
+            var result=VerifySpace(temp,verify,plan,expected);
+            if(job["sheet"]!=null)Sheets.Verify(verify,temp,plan["sheets"]![(int)job["sheet"]!]!);
+            return new JsonObject{{"step",(int)job["step"]!},{"readback",result}};
         }
         var step=(int)job["step"]!;
         string checkpoint=job["checkpoint"]!.ToString();
@@ -203,7 +207,7 @@ public sealed class DrawingBridge : IExtensionApplication
             var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
             foreach(var index in indices){
                 int i=(int)index!;
-                var item=plan["entries"]![i]!;
+                var item=plan["batch"]?[i.ToString()]??plan["entries"]![i]!;
                 string layer=item["layer"]?.ToString()??"标注";
                 var entity=NativePlan.Build(item,db);
                 entity.LayerId=Sheets.Layer(tr,db,layer);
@@ -234,17 +238,23 @@ public sealed class DrawingBridge : IExtensionApplication
         db.CloseInput(true);
         CheckStamp(db,op,(int)plan["last"]!);
         using var tr=db.TransactionManager.StartTransaction();
-        var space=(BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db),OpenMode.ForRead);
-        var ids=space.Cast<ObjectId>().ToArray();
-        var order=plan["order"]!.AsArray();
-        if(ids.Length!=order.Count)throw new InvalidOperationException("DWG 模型图元数不一致");
-        var results=new JsonArray();
-        for(int n=0;n<ids.Length;n++){
-            var i=(int)order[n]!;
-            results.Add(ReadEntity((Entity)tr.GetObject(ids[n],OpenMode.ForRead),plan["entries"]![i]!,i));
-        }
+        var results=VerifySpace(db,tr,plan,plan["order"]!.AsArray());
         foreach(var sheet in plan["sheets"]!.AsArray())Sheets.Verify(tr,db,sheet!);
         return new JsonObject{{"step",(int)plan["last"]!},{"file",file},{"readback",results},{"layouts",plan["sheets"]!.AsArray().Count}};
+    }
+    static JsonArray VerifySpace(Database db,Transaction tr,JsonNode plan,JsonArray order){
+        var space=(BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db),OpenMode.ForRead);
+        var ids=space.Cast<ObjectId>().ToArray();
+        if(ids.Length!=order.Count)throw new InvalidOperationException("DWG 模型图元数不一致");
+        var remaining=ids.ToDictionary(id=>id.Handle.ToString());
+        var results=new JsonArray();
+        for(int n=0;n<order.Count;n++){
+            int i=(int)order[n]!;
+            var handle=plan["handles"]?[i.ToString()]?.ToString()??ids[n].Handle.ToString();
+            if(!remaining.Remove(handle,out var id))throw new InvalidOperationException("缺失或重复句柄 "+handle);
+            results.Add(ReadEntity((Entity)tr.GetObject(id,OpenMode.ForRead),plan["entries"]![i]!,i));
+        }
+        return results;
     }
 }
 #endif

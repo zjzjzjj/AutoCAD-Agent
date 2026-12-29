@@ -210,7 +210,9 @@ function execute(fn) {
     if (busy) return
     busy = true
     document
-      .querySelectorAll('header,aside button:not(#pause,#cancel),aside select,nav')
+      .querySelectorAll(
+        'header,aside button:not(#pause,#cancel,#referenceFile,#partList button),aside select,nav',
+      )
       .forEach((n) => (n.inert = true))
     $('controls').inert = false
     say('正在处理…')
@@ -223,6 +225,7 @@ function execute(fn) {
       task = null
       if (!$('message').classList.contains('error')) $('message').hidden = true
       $('controls').hidden = true
+      $('referenceFile').hidden = true
       document.querySelectorAll('[inert]').forEach((n) => (n.inert = false))
       if (nativeJob) {
         const pending = nativeJob
@@ -264,6 +267,7 @@ async function update(r, record = true) {
     future = []
   }
   row = r
+  history.replaceState(null, '', '?project=' + encodeURIComponent(r.project))
   design = r.design
   selected.clear()
   hidden.clear()
@@ -440,6 +444,7 @@ async function syncNative() {
   $('openNative').title = meta.file || '请先绘制原生图纸'
   $('openFolder').title = meta.folder
   nativeJob = meta.active
+  showParts(meta.components || [], true)
   if (nativeJob) {
     $('tokenCap').value = nativeJob.budget || ''
   }
@@ -477,9 +482,26 @@ async function action(action, extra = {}) {
   return call(api3 + 'tasks/' + task.id + '/actions', { action, ...extra })
 }
 $('cancel').onclick = () => action('cancel').catch((e) => say(e.message, true))
+$('referenceFile').onclick = async () => {
+  try {
+    const id = task.id
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(await call(api3 + 'tasks/' + id + '/reference', null, true))
+    link.download = '未完成参考图-' + id.slice(0, 8) + '.dwg'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  } catch (err) {
+    say(err.message, true)
+  }
+}
 $('pause').onclick = async () => {
   try {
     if (task?.state !== 'paused') return await action('pause')
+    if (task.reason === 'component') return retryPart(task.components.find((p) => p.state === 'failed'))
+    if (task.migrate) {
+      if (task.cloud) await call('projects/' + row.project + '/consent', { consent: true })
+      return await action('resume')
+    }
     if (task.reason === 'conflict') {
       if (confirm('将保留手动修改，按上一核实版本另建图纸？')) await action('fork')
       return
@@ -575,6 +597,71 @@ async function reviewInput(id) {
     alert(err.message)
   }
 }
+async function retryPart(p, omit = false) {
+  try {
+    const supplement = omit
+      ? ''
+      : prompt(p.name + ' · ' + p.error + '\n补充该构件的修改要求，留空按原条件重试', '')
+    if (supplement !== null) await action(omit ? 'omit' : 'resume', { component: p.id, supplement })
+  } catch (err) {
+    say(err.message, true)
+  }
+}
+function showParts(parts, saved = false) {
+  $('parts').hidden = !parts.length
+  $('partList').replaceChildren()
+  if (!parts.length) return
+  const n = parts.filter((p) => p.state === 'verified').length
+  $('partTitle').textContent =
+    (saved ? '已保存 · ' : '工作图 · ') + n + ' / ' + parts.length + ' 个构件已核实'
+  for (const p of parts) {
+    const item = document.createElement('div')
+    const b = document.createElement('button')
+    item.className = 'part ' + p.state
+    const names = {
+      waiting: '等待',
+      writing: '绘制中',
+      verified: '已核实',
+      failed: '待修正',
+      omitted: '已省略',
+    }
+    b.textContent = p.name
+    const status = document.createElement('span')
+    status.textContent = names[p.state]
+    b.append(status)
+    item.append(b)
+    b.disabled = p.state !== 'verified' || !p.count
+    if (!b.disabled) {
+      b.title = '在模型空间高亮此构件'
+      b.onclick = () => {
+        showModel()
+        selected.clear()
+        for (const i of p.indices || Array.from({ length: p.count }, (_, i) => p.first + i)) {
+          if (i >= design.items.length) continue
+          selected.add(i)
+          hidden.delete(design.items[i].layer)
+        }
+        syncLayers()
+        fit()
+        say(p.name + ' · 已选中 ' + selected.size + ' 个图元')
+      }
+    }
+    if (p.state === 'failed') {
+      const reason = document.createElement('small')
+      reason.textContent = p.error
+      item.append(reason)
+      if (task?.state === 'paused' && task.reason === 'component') {
+        for (const skip of p.optional ? [false, true] : [false]) {
+          const opt = document.createElement('button')
+          opt.textContent = skip ? '省略该配件' : '修正并重试'
+          opt.onclick = () => retryPart(p, skip)
+          item.append(opt)
+        }
+      }
+    }
+    $('partList').append(item)
+  }
+}
 async function track(initial, record) {
   const id = initial.id
   $('controls').hidden = false
@@ -583,6 +670,7 @@ async function track(initial, record) {
     msg = ''
   while (true) {
     task = await call(api3 + 'tasks/' + id)
+    $('referenceFile').hidden = task.state !== 'paused' || !task.count || task.reason !== 'component'
     const u = task.usage
     $('phase').textContent =
       (task.labels.length ? task.step + '/' + task.labels.length + ' · ' : '') + task.message
@@ -597,11 +685,25 @@ async function track(initial, record) {
       ' 次 · 用时 ' +
       Math.round(task.elapsed) +
       ' 秒'
-    $('meter').max = task.labels.length || 1
-    $('meter').value = task.step
+    const parts = task.components || []
+    $('meter').max = parts.length ? parts.length + 1 : task.labels.length || 1
+    $('meter').value = parts.length
+      ? parts.filter((p) => ['verified', 'omitted'].includes(p.state)).length +
+        Number(task.state === 'done')
+      : task.step
     $('pause').textContent =
-      task.state === 'paused' ? (task.reason === 'conflict' ? '另建版本' : '继续') : '暂停'
+      task.state === 'paused'
+        ? task.reason === 'conflict'
+          ? '另建版本'
+          : task.migrate
+            ? '分步重试'
+            : task.reason === 'component'
+              ? '修正构件'
+              : '继续'
+        : '暂停'
     if (msg !== task.message) {
+      showParts(parts)
+      if (parts.length) paint()
       msg = task.message
       say(msg, task.state === 'paused')
       const events = await call(api3 + 'tasks/' + id + '/log')
@@ -619,6 +721,7 @@ async function track(initial, record) {
       showModel()
       $('empty').hidden = true
       design = preview.design
+      selected.clear()
       row.check = preview.check
       layerList()
       fit()
@@ -626,6 +729,7 @@ async function track(initial, record) {
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
   const done = task.state === 'done'
+  if (task.cloud) await call('projects/' + row.project + '/consent', { consent: false })
   await update(await call('projects/' + row.project), done ? record : null)
   $('progress').hidden = false
   say(task.message)
@@ -654,7 +758,8 @@ const generate = execute(async () => {
   if (!text && !vision) throw Error('请输入绘图需求')
   let args = { text, mode: model ? (vision ? 'vision' : 'cloud') : 'text' }
   if (model) {
-    if (model === 'custom' && !(await call('capabilities')).provider) throw Error('请在模型设置中配置接口')
+    if (model === 'custom' && !(await call('capabilities')).provider)
+      throw Error('请在模型设置中配置接口')
     if (model !== 'custom') args.mimo = model
     if (vision) {
       if (!source) throw Error('请先导入图纸')

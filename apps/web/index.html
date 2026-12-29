@@ -185,6 +185,10 @@
             </div>
             <div id="examples"><span>试一试</span></div>
           </div>
+          <details id="parts" hidden open>
+            <summary id="partTitle"></summary>
+            <div id="partList"></div>
+          </details>
           <div id="progress" hidden>
             <b id="phase"></b><progress id="meter"></progress><span id="spend"></span>
             <details>
@@ -195,6 +199,7 @@
           <div class="row" id="controls" hidden>
             <button id="pause">暂停</button><button id="cancel">取消</button>
           </div>
+          <button id="referenceFile" hidden>下载未完成参考图</button>
         </div>
         <div class="tabs" aria-label="图纸属性">
           <button id="parametersTab" aria-pressed="true"><i data-icon="sliders"></i>设计参数</button>

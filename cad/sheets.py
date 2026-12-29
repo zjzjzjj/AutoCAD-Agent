@@ -132,9 +132,15 @@ def describe(d, uncalibrated):
         notes.append(f"几何范围 {X - x:g} × {Y - y:g} mm（图元实测）")
     for k, v in d.params.items():
         src = d.origins.get(k, "待核定")
-        notes.append(
-            f"{names.get(k, k)}  {v:g}{'' if k in ('count', 'sides') else ' mm'}  /  {src}"
+        label = names.get(k, k)
+        unit = (
+            "°"
+            if "angle" in k.lower() or label.endswith(("倾角", "角度", "夹角"))
+            else ""
+            if k in ("count", "sides") or label.endswith(("数量", "个数"))
+            else " mm"
         )
+        notes.append(f"{label}  {v:g}{unit}  /  {src}")
     notes += [
         "03   构造及图示",
         "图示内容包括" + "、".join(layers[:9]) + "。",
@@ -307,6 +313,8 @@ def build_plan(d, project, pid, rev, out, keep=False, company=""):
     groups = {}
     for i, item in enumerate(entries):
         label = "尺寸标注" if "kind" not in item else item.get("view") or "主体图形"
+        if d.overlay and "kind" in item:
+            label = item.get("layer") or label
         if item.get("kind") == "text":
             label = "图名与文字"
         groups.setdefault(label, []).append(i)

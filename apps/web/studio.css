@@ -204,6 +204,7 @@ button.active,
 }
 .primary:hover {
   background: #194fbc;
+  color: white;
 }
 header,
 footer,
@@ -1263,4 +1264,60 @@ dialog .row {
   #print {
     align-self: center;
   }
+}
+#parts {
+  margin-top: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  font-size: 12px;
+}
+#partTitle {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+#partList {
+  max-height: 200px;
+  overflow: auto;
+  margin-top: 6px;
+}
+.part > button:first-child {
+  background: transparent;
+  border: 0;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  opacity: 1;
+  color: #425570;
+  height: 28px;
+}
+.part > button:first-child:enabled:hover {
+  background: var(--soft);
+}
+.part span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.part.verified span {
+  color: #087357;
+}
+.part.failed span,
+.part small {
+  color: #aa4623;
+}
+.part small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.part.failed {
+  background: #fff5ed;
+  border-radius: 7px;
+  padding-bottom: 8px;
+}
+.part.failed button:not(:first-child) {
+  margin-left: 8px;
+  height: 28px;
+  background: white;
 }

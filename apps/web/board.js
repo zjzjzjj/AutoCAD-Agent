@@ -104,6 +104,19 @@ function paint() {
     row.check.guides.forEach((s) => draw(s, -1))
   }
   if (compare === '差异') bitmap(difference, 1)
+  if (task?.reason === 'component') {
+    for (const p of task.components) {
+      if (p.state !== 'failed' || !p.issue?.bounds) continue
+      ctx.save()
+      ctx.lineWidth = 2 / zoom
+      ctx.strokeStyle = '#cf491d'
+      ctx.fillStyle = 'rgba(236,95,27,.17)'
+      ctx.fillRect(...p.issue.bounds)
+      ctx.setLineDash([5 / zoom, 3 / zoom])
+      ctx.strokeRect(...p.issue.bounds)
+      ctx.restore()
+    }
+  }
   if (anchor) {
     ctx.fillStyle = '#de5600'
     ctx.fillRect(anchor[0] - 3 / zoom, anchor[1] - 3 / zoom, 6 / zoom, 6 / zoom)
@@ -330,6 +343,9 @@ execute(async () => {
   setInterval(refreshCad, 6000)
   if (caps.tokenplus_ready) models.selectedIndex = 1
   models.onchange()
-  if ((await projects()).length) await openProject()
+  const choices = await projects()
+  const requested = new URLSearchParams(location.search).get('project')
+  if (choices.some((p) => p.project === requested)) $('projects').value = requested
+  if (choices.length) await openProject()
   else await create('我的第一张图')
 })()

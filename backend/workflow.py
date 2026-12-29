@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import Field
 from win32com.shell import shell, shellcon
 
-from backend import native
+from backend import components, native
 from cad.design import Design, Model
 from cad.intent import validate
 from cad.output import checks
@@ -31,7 +31,8 @@ class Hold(Exception):
 
 
 class Control(Model):
-    action: Literal["pause", "cancel", "resume", "reference", "fork", "confirm"]
+    component: str = ""
+    action: Literal["omit", "pause", "cancel", "resume", "reference", "fork", "confirm"]
     token_budget: int | None = Field(None, ge=0)
     supplement: str = Field("", max_length=1800)
     keep_frame: bool | None = None
@@ -201,7 +202,7 @@ def install_v3(app, svc):
         return Path(path), digest, json.loads(sheets)
 
     def status(j):
-        return {
+        result = {
             k: j[k]
             for k in (
                 "id",
@@ -220,7 +221,26 @@ def install_v3(app, svc):
             )
         }
 
+        result["components"] = components.summary(j)
+        result["cloud"] = j["request"]["mode"] in ("cloud", "vision")
+        result["migrate"] = (
+            not j["step"]
+            and "strategy" not in j
+            and not j.get("draft")
+            and not j.get("assembly")
+            and "自行车" in j["request"]["text"]
+        )
+        result["protocol"] = j.get("protocol")
+        return result
+
     def work(op):
+        try:
+            while run_batch(op):
+                pass
+        finally:
+            signals.pop(op, None)
+
+    def run_batch(op):
         j = get(op)
         timer = time.monotonic()
         elapsed = j["elapsed"]
@@ -243,9 +263,44 @@ def install_v3(app, svc):
             pid = t.project
             conflict()
             old = Design.model_validate(svc.present(pid, t.revision)["design"])
-            if not j.get("draft"):
-                notify("分析需求与设计条件")
-                if t.mode in ("cloud", "vision"):
+            part = None
+            if j.get("prompt"):
+                t.text = j["prompt"]
+            if not j.get("draft") or j.get("next_part"):
+                if not j.get("assembly"):
+                    notify("分析需求与设计条件")
+                if (
+                    t.mode in ("text", "cloud")
+                    and not j.get("assembly")
+                    and not j.get("partial")
+                ):
+                    if t.mode == "cloud":
+                        if not sql("SELECT consent FROM project WHERE id=?", pid)[0][0]:
+                            raise Hold("请重新授权发送本次需求")
+                        notify("检查 AutoCAD 插件", "connecting")
+                        j["peer"] = native.start()
+                        native.wait(j["peer"], stop)
+                    a = components.start(
+                        t, old, svc.DATA / "account.bin", Meter(j, notify)
+                    )
+                    if a:
+                        j["assembly"] = a
+                if j.get("assembly"):
+                    design, part = components.advance(
+                        j, t, svc.DATA / "account.bin", Meter(j, notify), notify
+                    )
+                elif (
+                    t.mode in ("cloud", "text")
+                    and old.source == "分步设计 · 自行车"
+                    and re.search("轴距|轮径|中轴|脚踏圆角", t.text)
+                    and re.search("改|调|设为|增加|减少", t.text)
+                ):
+                    from cad.intent import compose
+
+                    design = compose(t.text, old)
+                    if not design:
+                        raise Hold("请明确需要修改的尺寸")
+                elif t.mode in ("cloud", "vision"):
                     if not sql("SELECT consent FROM project WHERE id=?", pid)[0][0]:
                         raise Hold("请重新授权发送本次需求")
                     if t.mode == "vision":
@@ -265,7 +320,7 @@ def install_v3(app, svc):
                     if j.get("prompt"):
                         t.text = j["prompt"]
                     design = svc.propose(t, old)
-                if t.mode in ("text", "cloud"):
+                if t.mode in ("text", "cloud") and not j.get("assembly"):
                     design = detail(design, t.budget)
                 if not design.items:
                     raise Hold("未能识别有效图形，请补充设计条件")
@@ -302,7 +357,7 @@ def install_v3(app, svc):
             if j.get("ratio"):
                 design = svc.scaled(design, j["ratio"])
             validate(design)
-            if "plan" not in j:
+            if "plan" not in j or j.get("next_part"):
                 name = sql("SELECT name FROM project WHERE id=?", pid)[0][0]
                 parent = folder(pid)
                 stem = (
@@ -312,17 +367,25 @@ def install_v3(app, svc):
                 file = parent / (stem + ".dwg")
                 if file.exists() or file.with_suffix(".dxf").exists():
                     file = parent / (stem + "_" + op[:8] + ".dwg")
-                out = parent / "出图文件" / (file.stem + "_" + op[:6])
+                if j.get("file"):
+                    file = Path(j["file"])
+                out = file.parent / "出图文件" / (file.stem + "_" + op[:6])
                 out.mkdir(exist_ok=True, parents=True)
-                plan, stages = build_plan(
-                    design,
-                    name,
-                    pid,
-                    t.revision + 1,
-                    out,
-                    j["keep_frame"],
-                    settings(pid).company,
-                )
+                if j.get("assembly"):
+                    plan, stages = components.stages_for(
+                        j, design, part, out, name, settings(pid).company
+                    )
+                    j.update(next_part=False, current=part["id"] if part else None)
+                else:
+                    plan, stages = build_plan(
+                        design,
+                        name,
+                        pid,
+                        t.revision + 1,
+                        out,
+                        j["keep_frame"],
+                        settings(pid).company,
+                    )
                 j.update(
                     crop=None,
                     ratio=None,
@@ -342,6 +405,7 @@ def install_v3(app, svc):
                 peer = native.start()
             native.wait(peer, stop)
             j["peer"] = peer
+            j["protocol"] = native.protocols().get(peer, 3)
             if not j.get("fork"):
                 prior = output(pid, t.revision)
                 if prior:
@@ -371,7 +435,14 @@ def install_v3(app, svc):
                 )
                 if j.get("pending"):
                     if checkpoint.exists():
+                        if j["protocol"] < 4:
+                            raise Hold("恢复需新版插件检查几何，禁止盲目重发")
                         command["kind"] = "recover"
+                        command["committed"] = [
+                            i
+                            for s in j["stages"][: n + 1]
+                            for i in s.get("indices", [])
+                        ]
                     elif n == plan["last"] and file.exists():
                         command["kind"] = "inspect"
                     else:
@@ -379,6 +450,11 @@ def install_v3(app, svc):
                             "写入状态未知，未发现完整检查点，禁止重发。请核实 AutoCAD 文档后取消并另建任务"
                         )
                 stop()
+                if command["kind"] == "draw" and j["protocol"] >= 4:
+                    command["plan"] = {
+                        "batch": {str(i): plan["entries"][i] for i in stage["indices"]},
+                        "bounds": plan["bounds"],
+                    }
                 j["pending"] = True
                 store(j, "writing", stage["label"])
                 try:
@@ -391,9 +467,14 @@ def install_v3(app, svc):
                     raise Hold("AutoCAD 回执与当前步骤不一致")
                 if n < plan["last"]:
                     j["checkpoint_hash"] = signature(checkpoint)
+                    if command["kind"] == "recover":
+                        check_reply(plan, command["committed"], reply)
                     if "indices" in stage:
                         if command["kind"] != "recover":
                             check_reply(plan, stage["indices"], reply)
+                        plan.setdefault("handles", {}).update(
+                            {str(r["i"]): r["handle"] for r in reply["readback"]}
+                        )
                         j["count"] += len(stage["indices"])
                 else:
                     check_reply(plan, plan["order"], reply)
@@ -404,6 +485,12 @@ def install_v3(app, svc):
                     j["receipt"] = reply
                 j.update(step=n + 1, pending=False)
                 store(j, "writing", stage["label"] + " · 已核实")
+            if j.get("current"):
+                p = next(p for p in j["assembly"]["parts"] if p["id"] == j["current"])
+                p["state"] = "verified"
+                j.update(next_part=True, current=None)
+                store(j, "planning", p["name"] + " · 构件回读通过")
+                return True
             notify("核对打印结果与文件版本", "verifying")
             for sheet in plan["sheets"]:
                 render(sheet)
@@ -451,8 +538,6 @@ def install_v3(app, svc):
                 store(j, "cancelled", "已停止，原始图纸及已核实版本保留")
             else:
                 store(j, "paused", str(exc)[:450] or "执行中断，请核实后继续")
-        finally:
-            signals.pop(op, None)
 
     @router.get("/autocad/status")
     def connection():
@@ -481,12 +566,32 @@ def install_v3(app, svc):
                 for stage in j["stages"][: j["step"]]
                 for i in stage.get("indices", [])
             }
+            if "keys" in j["plan"]:
+                order = {
+                    int(k[1:]) + (len(d.items) if k[0] == "d" else 0)
+                    for k in (j["plan"]["keys"][n] for n in order)
+                }
             d.dimensions = [
                 dim for i, dim in enumerate(d.dimensions, len(d.items)) if i in order
             ]
             d.items = [s for i, s in enumerate(d.items) if i in order]
             d.kind = "general"
         return {"design": d.model_dump(), "check": checks(d)}
+
+    @router.get("/tasks/{op}/reference")
+    def reference(op: str):
+        j = get(op)
+        if (
+            j["state"] != "paused"
+            or not j["count"]
+            or j.get("pending")
+            or j["step"] > j["plan"]["last"]
+        ):
+            raise HTTPException(409, "当前没有可用的已核实工作图")
+        path = svc.DATA / "checkpoints" / j["id"] / f"stage-{j['step'] - 1:03d}.dwg"
+        if not path.is_file() or signature(path) != j.get("checkpoint_hash"):
+            raise HTTPException(409, "检查点已变化，停止交付")
+        return FileResponse(path, filename=f"未完成参考图-{op[:8]}.dwg")
 
     @router.get("/tasks/{op}/log")
     def events(op: str):
@@ -516,6 +621,7 @@ def install_v3(app, svc):
                 raise HTTPException(409, "该项目已有进行中的任务")
             j = {
                 "id": op,
+                "strategy": "components",
                 "project": t.project,
                 "revision": t.revision,
                 "request": t.model_dump(),
@@ -564,7 +670,9 @@ def install_v3(app, svc):
                 raise HTTPException(409, "任务已经在执行")
             if a.token_budget is not None:
                 j["budget"] = a.token_budget
-            if a.supplement and not j.get("draft"):
+            if j.get("reason") == "component":
+                components.retry(j, a)
+            elif a.supplement and not j.get("draft"):
                 prompt = j.get("prompt", j["request"]["text"]) + "\n" + a.supplement
                 if len(prompt) > 8000:
                     raise HTTPException(422, "补充后需求不能超过 8000 个字符")
@@ -598,7 +706,13 @@ def install_v3(app, svc):
     @router.get("/drawings/{pid}/sheets")
     def drawing(pid: str):
         result = output(pid)
+        records = sql(
+            "SELECT job FROM native_files WHERE project=? AND rev=?",
+            pid,
+            svc.present(pid)["revision"],
+        )
         return {
+            "components": components.summary(get(records[0][0])) if records else [],
             "active": active(pid),
             "folder": str(folder(pid)),
             "default_folder": not settings(pid).folder,

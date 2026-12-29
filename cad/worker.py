@@ -36,8 +36,16 @@ def resolve(raw, text, previous):
     return target
 
 
+def expand(raw, origins, source, partial):
+    return validate(compile_program(raw, origins, source, partial=partial))
+
+
 if __name__ == "__main__":
     try:
-        sys.stdout.write(resolve(**json.load(sys.stdin)).model_dump_json())
+        data = json.load(sys.stdin)
+        result = expand(**data) if "partial" in data else resolve(**data)
+        sys.stdout.write(result.model_dump_json())
     except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as exc:
-        sys.stdout.write(json.dumps({"error": str(exc)[:450]}))
+        sys.stdout.write(
+            json.dumps({"error": str(exc)[:900], "issue": getattr(exc, "issue", None)})
+        )

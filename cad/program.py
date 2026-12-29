@@ -9,7 +9,8 @@ from typing import Literal
 
 from pydantic import Field
 
-from cad.design import Design, Dimension, Model, Shape, bounds, box
+from cad.design import Design, Dimension, Model, Shape, bounds
+from cad.tools import ARITY, GeometryError, outline, place
 
 NOTICE = "概念方案，未进行结构计算，不供施工"
 Expr = float | str
@@ -84,7 +85,19 @@ def number(expr, env):
 
 class Step(Model):
     op: Literal[
-        "line", "rect", "polyline", "polygon", "circle", "arc", "arc3", "text", "dim"
+        "line",
+        "rect",
+        "corners",
+        "slot",
+        "tube",
+        "tangent",
+        "polyline",
+        "polygon",
+        "circle",
+        "arc",
+        "arc3",
+        "text",
+        "dim",
     ]
     v: list[Expr] = Field(min_length=3, max_length=256)
     id: str = Field("", max_length=36, pattern=r"^[\w-]*$")
@@ -92,9 +105,12 @@ class Step(Model):
     layer: str = Field("轮廓", max_length=64)
     text: str = Field("", max_length=256)
     repeat: Expr = 1.0
+    transform: Literal["rotate", "translate", "mirror"] | None = None
+    transform_v: list[Expr] = Field(default_factory=list, max_length=4)
 
 
 class Program(Model):
+    overall: bool = False
     title: str = Field(min_length=1, max_length=64)
     params: dict[str, float] = Field(max_length=60)
     labels: dict[str, str] = {}
@@ -131,7 +147,9 @@ def measure(d):
             grouped.setdefault(s.uid.split(":")[0], []).append(s)
     for key, checks in d.program.get("measures", {}).items():
         if key not in d.params or not checks:
-            raise ValueError(f"measures 中的 {key} 须对应 params 中已定义的参数，且必须绑定测量对象")
+            raise ValueError(
+                f"measures 中的 {key} 须对应 params 中已定义的参数，且必须绑定测量对象"
+            )
         for name, mode in checks.items():
             shapes = grouped.get(name, [])
             if not shapes or any(s.kind == "text" for s in shapes):
@@ -148,6 +166,12 @@ def measure(d):
                 values.update(radius=s.v[2], diameter=s.v[2] * 2)
             if s.kind == "line":
                 values["length"] = math.dist(s.v[:2], s.v[2:])
+                values["angle"] = math.degrees(
+                    math.atan2(abs(s.v[3] - s.v[1]), abs(s.v[2] - s.v[0]))
+                )
+                if len(shapes) >= 2 and shapes[1].kind == "line":
+                    side = shapes[1]
+                    values["thickness"] = math.dist(side.v[:2], side.v[2:])
             if mode not in values:
                 raise ValueError("实测方法无效 " + mode)
             actual = values[mode]
@@ -160,7 +184,7 @@ def measure(d):
     return result
 
 
-def compile_program(raw, origins=None, source="本地几何设计"):
+def compile_program(raw, origins=None, source="本地几何设计", *, partial=False):
     p = Program.model_validate(raw)
     if len(p.model_dump_json()) > 100000:
         raise ValueError("绘图程序过长")
@@ -189,6 +213,7 @@ def compile_program(raw, origins=None, source="本地几何设计"):
         origins={k: (origins or {}).get(k, "设计假设") for k in p.params},
     )
     ids = set()
+    measured = set()
     for ix, step in enumerate(p.steps):
         key = step.id or f"s{ix}"
         if key in ids or step.view not in views:
@@ -206,40 +231,35 @@ def compile_program(raw, origins=None, source="本地几何设计"):
             if op in ("polyline", "polygon"):
                 if size % 2 or size < (4 if op == "polyline" else 6):
                     raise ValueError("多段线需要成对坐标")
-            elif (
-                size
-                not in {
-                    "line": [4],
-                    "rect": [4, 5],
-                    "circle": [3],
-                    "arc": [5],
-                    "arc3": [6],
-                    "text": [3, 4],
-                    "dim": [7],
-                }[op]
-            ):
-                raise ValueError(f"{key} 的 {op} 参数数量错误")
-            for j in range(
-                0,
-                size - 1
-                if op in ("polyline", "polygon")
-                else (6 if op in ("arc3", "dim") else 4 if op == "line" else 2),
-                2,
-            ):
-                v[j] += x
-                v[j + 1] += y
+            elif size not in ARITY[op]:
+                raise GeometryError(
+                    "ARITY", key, i, v, f"{op} 参数数量错误，需要 {ARITY[op]}"
+                )
+            tr = [number(a, env) for a in step.transform_v]
             if max(map(abs, v)) > 1e8:
                 raise ValueError("图元越界")
             if op == "dim":
+                if step.transform or tr:
+                    raise ValueError("请直接使用变换后的端点标注")
+                for k in (0, 2, 4):
+                    v[k] += x
+                    v[k + 1] += y
                 dim = Dimension(v=v[:6], height=v[6], view=step.view)
+                endpoints = (step.view, tuple(sorted((tuple(v[0:2]), tuple(v[2:4])))))
+                if endpoints in measured and source.startswith("分步设计"):
+                    continue
+                measured.add(endpoints)
                 if dim.value < 1e-6 or len(d.dimensions) >= 128:
                     raise ValueError("尺寸为零或标注过多")
                 d.dimensions.append(dim)
                 continue
-            if op == "rect":
-                if min(v[2:4]) <= 0 or size == 5 and not 0 <= v[4] * 2 < min(v[2:4]):
-                    raise ValueError("矩形尺寸或圆角无效")
-                items = box(*v)
+            if op in ("rect", "slot", "corners", "tube", "tangent"):
+                try:
+                    items = outline(op, v, key, i)
+                except GeometryError as exc:
+                    if op == "rect" and not step.transform:
+                        exc.issue["bounds"] = [v[0] + x, v[1] + y, v[2], v[3]]
+                    raise
             elif op in ("polygon", "polyline"):
                 if op == "polygon" and v[:2] != v[-2:]:
                     v.extend(v[:2])
@@ -265,6 +285,7 @@ def compile_program(raw, origins=None, source="本地几何设计"):
                 if item.kind == "arc" and abs((item.v[4] - item.v[3]) % 360) < 1e-8:
                     raise ValueError("弧长为零")
                 items = [item]
+            place(items, step.transform, tr, x, y)
             for j, item in enumerate(items):
                 d.items.append(
                     Shape(
@@ -282,6 +303,35 @@ def compile_program(raw, origins=None, source="本地几何设计"):
     if not any(s.kind != "text" for s in d.items):
         raise ValueError("没有可绘制的几何")
     d.stats = measure(d)
+    if p.overall:
+        for view in views:
+            objects = [
+                s
+                for s in d.items
+                if s.view == view
+                and s.kind != "text"
+                and s.layer not in ("辅助", "中心线")
+            ]
+            if not objects:
+                continue
+            x, y, X, Y = bounds(objects)
+            h = max(X - x, Y - y) / 55
+            for v in ([x, y, X, y, x, y - 6 * h], [X, y, X, Y, X + 6 * h, y]):
+                if math.dist(v[:2], v[2:4]) < 1e-6:
+                    continue
+                axis = 0 if v[0] != v[2] else 1
+                if any(
+                    dim.view == view
+                    and dim.v[1 - axis] == dim.v[3 - axis]
+                    and sorted([dim.v[axis], dim.v[axis + 2]]) == [v[axis], v[axis + 2]]
+                    for dim in d.dimensions
+                ):
+                    continue
+                if len(d.dimensions) >= 128:
+                    raise ValueError("标注过多")
+                d.dimensions.append(Dimension(view=view, v=v, height=h))
+    if partial:
+        return d
     x, y, X, Y = bounds(d.items + list(guides(d)))
     a = max(X - x, Y - y, 1) / 85
     d.items.append(

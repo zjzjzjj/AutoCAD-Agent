@@ -9,6 +9,8 @@ from cad.program import compile_program, measure, rebuild
 UNITS = {"米": 1000, "m": 1000, "cm": 10, "厘米": 10}
 NUM = r"(\d+(?:\.\d+)?)(毫米|厘米|mm|cm|米|m)?"
 KEYS = dict(
+    wheelbase="轴距",
+    wheel_diameter="车轮外径|车轮直径|轮径",
     length="总长|长度?|桥长",
     width="总宽|宽度?|桥宽",
     rise="矢高|拱高|拱顶(?:高度)?",
@@ -87,6 +89,10 @@ def validate(d):
     if d.kind != "program":
         return d
     rows = {s.uid.split(":")[0]: s for s in d.items}
+    if d.source == "分步设计 · 自行车":
+        from cad.cycle import check_cycle
+
+        check_cycle(d, rows)
     if d.source == "本地几何设计":
         p = d.params
         if min(p.values(), default=0) <= 0:

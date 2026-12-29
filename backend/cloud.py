@@ -66,13 +66,20 @@ measures 的外层键必须已在 params 中定义，不能引用 let、标题�
 仅输出一个完整紧凑 JSON 对象，首字符为 {，末字符为 }。"""
 
 
-def compile_remote(raw, text, old):
+class CompileFailure(ValueError):
+    def __init__(self, message, issue):
+        super().__init__(message)
+        self.issue = issue
+
+
+def compile_remote(raw, text, old, *, build=None):
     try:
         r = subprocess.run(
             [sys.executable, "-X", "utf8", "-m", "cad.worker"],
             cwd=Path(__file__).resolve().parents[1],
             input=json.dumps(
-                dict(
+                build
+                or dict(
                     raw=raw,
                     text=text,
                     previous=old.model_dump(exclude={"items", "dimensions"}),
@@ -90,7 +97,7 @@ def compile_remote(raw, text, old):
         except json.JSONDecodeError:
             raise RuntimeError("本地绘图进程返回无效结果") from None
         if "error" in out:
-            raise ValueError(out["error"])
+            raise CompileFailure(out["error"], out.get("issue"))
         return Design.model_validate(out)
     except (subprocess.TimeoutExpired, RecursionError):
         raise ValueError("绘图计划过于复杂，已停止") from None
@@ -161,16 +168,7 @@ def add_details(base, raw):
     }
 
 
-def propose(
-    path,
-    text,
-    old,
-    image=None,
-    budget="standard",
-    checkpoint=None,
-    mimo=None,
-    tracker=None,
-):
+def account(path, mimo):
     if mimo == TOKENPLUS_MODEL:
         secret = path.with_name("tokenplus.bin")
         if not secret.exists():
@@ -196,8 +194,28 @@ def propose(
         raise ValueError("请先设置云端 API")
     else:
         cfg = load_account(path)
+    return cfg
+
+
+def propose(
+    path,
+    text,
+    old,
+    image=None,
+    budget="standard",
+    checkpoint=None,
+    mimo=None,
+    tracker=None,
+):
+    cfg = account(path, mimo)
     base = detail_base(text, old) if not image else None
-    if tracker and not image and not base and not old.items and re.search("拱形?桥", text):
+    if (
+        tracker
+        and not image
+        and not base
+        and not old.items
+        and re.search("拱形?桥", text)
+    ):
         # Anchor the first span and shared view dimensions before asking for details.
         base = detail_base(text + "，补充细节", old)
     pending = tracker.pending() if tracker else None

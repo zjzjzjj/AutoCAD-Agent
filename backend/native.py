@@ -30,18 +30,21 @@ def unpack(path):
     )
 
 
-def connected():
-    peers = []
+def protocols():
+    peers = {}
     for path in ROOT.glob("*.alive"):
         try:
-            if time.time() - path.stat().st_mtime < 10 and unpack(path) == {
-                "version": 3,
-                "pid": path.stem,
-            }:
-                peers.append(path.stem)
+            if time.time() - path.stat().st_mtime < 10:
+                info = unpack(path)
+                if info["pid"] == path.stem and info["version"] in (3, 4):
+                    peers[path.stem] = info["version"]
         except Exception:
             continue
-    return sorted(peers)
+    return peers
+
+
+def connected():
+    return sorted(protocols())
 
 
 def start():
